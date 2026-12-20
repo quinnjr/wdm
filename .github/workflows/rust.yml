@@ -292,7 +292,11 @@ jobs:
   # reason: an empty subset must be a failure, not a pass.
   plasma-greeter-qt:
     runs-on: ubuntu-latest
-    container: debian:trixie
+    # seccomp=unconfined so `setarch -R` in the TSan step below can turn ASLR
+    # off: Docker's default seccomp profile rejects personality(ADDR_NO_RANDOMIZE).
+    container:
+      image: debian:trixie
+      options: --security-opt seccomp=unconfined
     steps:
       # Before checkout, because actions/checkout needs git and the container
       # is a base image with none. qt6-declarative-dev-tools is what carries
@@ -398,8 +402,15 @@ jobs:
       # test discovery — which is how it failed, and it failed loudly rather
       # than proceeding with no suppressions, which is the behaviour worth
       # having.
+      #
+      # Both commands run under `setarch -R`, the build included, because Catch2
+      # runs each test binary at build time to discover its cases. Trixie's GCC 14
+      # libtsan aborts with "FATAL: ThreadSanitizer: unexpected memory mapping"
+      # when the runner kernel places the PIE outside the layout TSan expects
+      # (high mmap_rnd_bits); turning ASLR off for the process tree is the fix
+      # the sanitizer's own docs give, and it changes nothing about what runs.
       - name: Test under TSan
         run: |
-          cmake --build build-tsan
+          setarch "$(uname -m)" -R cmake --build build-tsan
           TSAN_OPTIONS="suppressions=$(pwd)/greeters/plasma/tests/tsan-suppressions.txt" \
-            ctest --test-dir build-tsan --output-on-failure --no-tests=error -L qt
+            setarch "$(uname -m)" -R ctest --test-dir build-tsan --output-on-failure --no-tests=error -L qt
