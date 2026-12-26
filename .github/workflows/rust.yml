@@ -414,3 +414,27 @@ jobs:
           setarch "$(uname -m)" -R cmake --build build-tsan
           TSAN_OPTIONS="suppressions=$(pwd)/greeters/plasma/tests/tsan-suppressions.txt" \
             setarch "$(uname -m)" -R ctest --test-dir build-tsan --output-on-failure --no-tests=error -L qt
+
+  # docs.yml only runs on main, after the merge. Build the site here so a
+  # dependency or content change is tried before it lands.
+  docs-site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: docs/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm build

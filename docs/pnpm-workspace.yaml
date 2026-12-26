@@ -1,3 +1,11 @@
 allowBuilds:
   esbuild: set this to true or false
   sharp: set this to true or false
+overrides:
+  # svgo 4.1.0 (the latest, reached through astro) still asks for css-select 6
+  # and css-what 7, whose parsers hang on crafted selectors. The functions svgo
+  # calls are unchanged in the fixed majors.
+  svgo>css-select: ^7.0.0
+  svgo>css-what: ^8.1.0
+  # The typography plugin pins exactly 6.0.10; 6.1.6 is the patched 6.x release.
+  '@tailwindcss/typography>postcss-selector-parser': ^6.1.6
