@@ -169,7 +169,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             // been registered yet, so this can start over.
             Err(e) if matches!(e.downcast_ref(), Some(seat::Error::Open(_))) => {
                 log::error!("{e}");
-                if !wait_for_seat(&mut event_loop, &mut data) {
+                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt) {
                     log::info!("shutting down");
                     return Ok(());
                 }
@@ -178,9 +178,13 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(e),
         };
 
-        super::setup::start(&mut data, &loop_handle, &socket_name);
-
-        let handoff = match pump(&mut event_loop, &mut data, &mut udev, &loop_handle)? {
+        let pumped = if udev.lost {
+            Pumped::SeatLost
+        } else {
+            super::setup::start(&mut data, &loop_handle, &socket_name);
+            pump(&mut event_loop, &mut data, &mut udev, &loop_handle)?
+        };
+        let handoff = match pumped {
             Pumped::HandOff(username) => Some(username),
             Pumped::SeatLost => None,
             Pumped::Stopped => {
@@ -205,11 +209,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             // A greeter that had nothing to draw on for a while is started anew,
             // as after a session: the outputs it knew are gone. What was typed
             // into it goes with it, and the rate limit does not (Login::reset).
-            data.state.login.reset();
-            data.state.login.clear_bindings();
-            // Whatever the lost seat still had to say must not reach the next one.
-            data.state.requests.clear();
-            if !wait_for_seat(&mut event_loop, &mut data) {
+            if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt) {
                 log::info!("shutting down");
                 return Ok(());
             }
@@ -302,28 +302,53 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 /// is away for a while, or a session that ends late, would leave a machine with no
 /// login prompt even once the seat is free.
 ///
-/// What this opens it closes again. `Udev::new` first goes to wdm's own VT, and
-/// that must not happen before there is a greeter to be seen there: whoever is on
-/// a console to repair seatd would be thrown off it every second.
-fn wait_for_seat(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopData) -> bool {
-    let mut told = false;
+/// Only while wdm's own VT is in front, because the seat is taken there:
+/// [`Udev::new`] switches to it. Whoever is on another console, to repair seatd or
+/// to end the session that has the seat, would be thrown off it, and again after
+/// every time the seat turns out not to be free on that VT. The login screen is
+/// back once they return.
+fn wait_for_seat(
+    event_loop: &mut EventLoop<'static, LoopData>,
+    data: &mut LoopData,
+    loop_handle: &LoopHandle<'static, LoopData>,
+    vt: u32,
+) -> bool {
+    log::warn!("waiting for the seat, on vt {vt}");
+    // A greeter that crashed just before would be started with nothing to draw on.
+    super::disarm_respawn(data, loop_handle);
+    forget_login(data);
+
+    let mut next = Instant::now() + SEAT_POLL;
     loop {
         // Not a sleep: this is what hears of `systemctl stop`.
-        if let Err(e) = event_loop.dispatch(Some(SEAT_POLL), data) {
+        let left = next.saturating_duration_since(Instant::now());
+        if let Err(e) = event_loop.dispatch(Some(left), data) {
             log::error!("waiting for the seat: {e}");
+            std::thread::sleep(SEAT_POLL);
         }
         if !data.state.running {
             return false;
         }
-        match seat::open() {
-            Ok(_) => return true,
-            Err(e) if !told => {
-                log::warn!("{e}; waiting for the seat");
-                told = true;
-            }
-            Err(_) => {}
+        if Instant::now() < next {
+            continue;
+        }
+        next = Instant::now() + SEAT_POLL;
+
+        if foreground_vt().is_none_or(|it| it == vt) && seat::open().is_ok() {
+            // Again: what a greeter wrote before it was killed is read only now.
+            forget_login(data);
+            return true;
         }
     }
+}
+
+/// Drop what a greeter that is gone has begun, and what the lost seat still had to
+/// say.
+fn forget_login(data: &mut LoopData) {
+    data.state.login.reset();
+    data.state.login.clear_bindings();
+    data.state.pending_actions.clear();
+    data.state.requests.clear();
 }
 
 /// Run the event loop until a session should be launched, the seat is gone, or
@@ -384,6 +409,33 @@ fn pump(
     }
 
     Ok(Pumped::Stopped)
+}
+
+/// The VT that is in front, if the kernel tells.
+fn foreground_vt() -> Option<u32> {
+    const VT_GETSTATE: libc::c_ulong = 0x5603;
+
+    /// `struct vt_stat` of linux/vt.h.
+    #[repr(C)]
+    #[derive(Default)]
+    struct VtStat {
+        active: libc::c_ushort,
+        signal: libc::c_ushort,
+        state: libc::c_ushort,
+    }
+
+    let console = std::fs::File::open("/dev/tty0").ok()?;
+    let mut stat = VtStat::default();
+    // SAFETY: the ioctl writes one `vt_stat`, which `stat` is, and the descriptor is
+    // open for as long as the call takes.
+    let result = unsafe {
+        libc::ioctl(
+            std::os::fd::AsRawFd::as_raw_fd(&console),
+            VT_GETSTATE,
+            &raw mut stat,
+        )
+    };
+    (result == 0).then_some(stat.active.into())
 }
 
 /// Make `vt` the foreground console, going to the kernel rather than the seat.
@@ -578,6 +630,13 @@ impl Udev {
                 // race the seat retry above exists for.
                 Some(path) => match udev.open_device(&path, loop_handle, data) {
                     Ok(()) => break,
+                    // Nothing can be opened on it any more. The caller releases
+                    // what has been registered.
+                    Err(e) if !udev.session.is_connected() => {
+                        log::warn!("the seat went away while opening {}: {e}", path.display());
+                        udev.lost = true;
+                        break;
+                    }
                     Err(e) if Instant::now() < deadline => {
                         log::debug!("opening {} failed ({e}), retrying", path.display());
                         std::thread::sleep(Duration::from_millis(200));

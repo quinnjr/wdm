@@ -9,13 +9,15 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 - wdm no longer dies when seatd goes away under the login screen, as it does when
   seatd is restarted. The connection to it was lost, which smithay's session
-  treats as impossible: wdm panicked, and with an older libseat it span instead,
+  treats as impossible: wdm panicked, or, where libseat had not noticed yet, span
   behind a login screen that no longer answered. It now waits for the seat, takes
   it back and starts the greeter anew. The limit on failed logins is kept.
 - A seat that somebody else holds for longer than ten seconds, such as a session
   that is slow to end, no longer makes wdm exit. Five such exits within a minute
   are the last that systemd restarts, which left the machine without a login
   screen. wdm waits for as long as it takes.
+- While it waits, wdm leaves whoever is on another console there. The login screen
+  returns when its own VT is in front.
 
 ## [0.10.2] — 2026-08-25
 

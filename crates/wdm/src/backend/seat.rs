@@ -69,9 +69,10 @@ fn is_passing(e: &std::io::Error) -> bool {
 
 /// Whether the other end of `connection` is closed.
 ///
-/// libseat does not always tell. 0.9.3 fails to dispatch then; 0.9.2 says that there was nothing
-/// to do, every time, while the connection stays ready to be read: the login screen would be dead
-/// and wdm busy.
+/// libseat does not always tell. It fails to dispatch once something else, such as closing a
+/// device, has failed on the connection. Until then it says that there was nothing to do, every
+/// time, while the connection stays ready to be read: the login screen would be dead and wdm
+/// busy. (0.9.2 and 0.9.3 both.)
 fn hung_up(connection: &OwnedFd) -> bool {
     let mut poll = libc::pollfd {
         fd: connection.as_raw_fd(),
@@ -89,6 +90,9 @@ struct Inner {
     active: std::cell::Cell<bool>,
     /// By file descriptor, because that is what is handed back.
     devices: RefCell<HashMap<RawFd, libseat::Device>>,
+    /// A descriptor of our own for the connection. libseat gives its out only while the
+    /// connection works, and the event loop has to be told which one to forget afterwards too.
+    connection: OwnedFd,
 }
 
 /// Opens devices on the seat for as long as its [`Notifier`] is in the event loop.
@@ -103,9 +107,6 @@ pub struct SeatSession {
 pub struct Notifier {
     inner: Rc<Inner>,
     events: Channel<SeatEvent>,
-    /// A descriptor of our own for the connection. libseat gives its out only while the
-    /// connection works, and the event loop has to be told which one to forget afterwards too.
-    connection: OwnedFd,
     token: Option<Token>,
 }
 
@@ -138,6 +139,7 @@ pub fn open() -> Result<(SeatSession, Notifier), Error> {
         seat: RefCell::new(seat),
         active: std::cell::Cell::new(active),
         devices: RefCell::default(),
+        connection,
     });
     let session = SeatSession {
         inner: Rc::downgrade(&inner),
@@ -146,10 +148,16 @@ pub fn open() -> Result<(SeatSession, Notifier), Error> {
     let notifier = Notifier {
         inner,
         events,
-        connection,
         token: None,
     };
     Ok((session, notifier))
+}
+
+impl SeatSession {
+    /// Whether anybody still hands the seat out at the other end.
+    pub fn is_connected(&self) -> bool {
+        (self.inner.upgrade()).is_some_and(|it| !hung_up(&it.connection))
+    }
 }
 
 impl Session for SeatSession {
@@ -218,7 +226,9 @@ impl EventSource for Notifier {
             let dispatched = self.inner.seat.borrow_mut().dispatch(0);
             lost = match dispatched.map_err(io_error) {
                 Err(e) if !is_passing(&e) => Some(e),
-                _ => hung_up(&self.connection).then(|| std::io::ErrorKind::NotConnected.into()),
+                _ => {
+                    hung_up(&self.inner.connection).then(|| std::io::ErrorKind::NotConnected.into())
+                }
             };
         } else {
             let inner = &self.inner;
@@ -257,22 +267,22 @@ impl EventSource for Notifier {
         self.events.register(poll, factory)?;
         let token = factory.token();
         self.token = Some(token);
-        // SAFETY: `connection` is ours and stays open until this is dropped, and calloop
+        // SAFETY: `connection` stays open for as long as `inner`, which this holds, and calloop
         // unregisters a source before it drops it.
-        unsafe { poll.register(&self.connection, Interest::READ, Mode::Level, token) }
+        unsafe { poll.register(&self.inner.connection, Interest::READ, Mode::Level, token) }
     }
 
     fn reregister(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         self.events.reregister(poll, factory)?;
         let token = factory.token();
         self.token = Some(token);
-        poll.reregister(&self.connection, Interest::READ, Mode::Level, token)
+        poll.reregister(&self.inner.connection, Interest::READ, Mode::Level, token)
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
         self.events.unregister(poll)?;
         self.token = None;
-        poll.unregister(&self.connection)
+        poll.unregister(&self.inner.connection)
     }
 }
 
@@ -358,12 +368,15 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(status.success());
+            assert!(dir.path().join("ran").exists(), "NAME is no test");
             return;
         };
 
         let mut event_loop = EventLoop::<Vec<Event>>::try_new().unwrap();
         let socket = Path::new(&socket);
-        for _ in 0..2 {
+        std::fs::write(socket.with_file_name("ran"), "").unwrap();
+        // libseat tells only if it has noticed by itself, which a request makes it do.
+        for has_noticed in [false, true] {
             let listener = UnixListener::bind(socket).unwrap();
             let (stop, stopped) = std::sync::mpsc::channel::<()>();
             let seatd = std::thread::spawn(move || {
@@ -381,6 +394,10 @@ mod tests {
             stop.send(()).unwrap();
             seatd.join().unwrap();
             std::fs::remove_file(socket).unwrap();
+            assert!(!session.is_connected());
+            if has_noticed {
+                assert!(session.clone().change_vt(1).is_err());
+            }
             let seen = events_of(&mut event_loop, 100, |seen| seen.contains(&Event::Lost));
             assert_eq!(seen.last(), Some(&Event::Lost), "{seen:?}");
             assert!(!session.is_active());
