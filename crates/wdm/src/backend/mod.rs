@@ -5,6 +5,7 @@
 //! Wayland session as an ordinary window, which is how everything except the
 //! DRM, seat and handoff paths gets tested with no root and no VT switching.
 
+mod seat;
 pub mod setup;
 pub mod udev;
 pub mod winit;
@@ -32,6 +33,8 @@ pub enum Request {
     SwitchVt(i32),
     /// The seat became active (`true`) or is being paused (`false`).
     SessionActive(bool),
+    /// The connection to the seat is gone. seatd was restarted, for one.
+    SeatLost,
     /// A GPU appeared.
     DeviceAdded(std::path::PathBuf),
     /// A GPU went away. Identified by device id because that is all udev

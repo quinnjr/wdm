@@ -28,8 +28,7 @@ use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::backend::session::libseat::LibSeatSession;
-use smithay::backend::session::{Event as SessionEvent, Session};
+use smithay::backend::session::Session;
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::{EventLoop, LoopHandle, RegistrationToken};
@@ -43,6 +42,7 @@ use crate::comp::{LoopData, Wdm};
 use crate::config::{self, Config};
 use crate::render::WdmElement;
 
+use super::seat::{self, SeatSession};
 use super::{Handled, Request, handle_action, poll_greeter};
 
 /// Formats tried for the primary plane, in order. Both are ubiquitous; `Argb`
@@ -60,6 +60,10 @@ const COLOR_FORMATS: &[Fourcc] = &[Fourcc::Argb8888, Fourcc::Xrgb8888];
 /// `StartLimitBurst=5` in the unit, five such failures leave it that way
 /// permanently.
 const STARTUP_RETRY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long [`wait_for_seat`] waits from one try to the next. seatd logs each that
+/// it refuses, and this may go on for long.
+const SEAT_POLL: Duration = Duration::from_secs(1);
 
 /// How long a pass waits for events when the last one drew nothing.
 ///
@@ -121,7 +125,7 @@ struct Head {
 
 /// The backend's own state, separate from the compositor's.
 struct Udev {
-    session: LibSeatSession,
+    session: SeatSession,
     libinput: Libinput,
     input_token: RegistrationToken,
     udev_token: RegistrationToken,
@@ -131,6 +135,18 @@ struct Udev {
     /// and input are both suspended, because touching DRM without master fails
     /// and delivering input to a greeter nobody can see is pointless.
     active: bool,
+    /// The seat is gone, and all that was opened on it is of no use any more.
+    lost: bool,
+}
+
+/// Why [`pump`] ended.
+enum Pumped {
+    /// This user's session has been validated and is to have the display.
+    HandOff(String),
+    /// The seat has to be taken anew.
+    SeatLost,
+    /// Something asked wdm to stop.
+    Stopped,
 }
 
 pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
@@ -147,17 +163,32 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let vt = data.state.config.vt;
 
     loop {
-        let mut udev = Udev::new(&loop_handle, &mut data, vt)?;
+        let mut udev = match Udev::new(&loop_handle, &mut data, vt) {
+            Ok(udev) => udev,
+            // Somebody else holds the seat, or nobody hands it out. Nothing has
+            // been registered yet, so this can start over.
+            Err(e) if matches!(e.downcast_ref(), Some(seat::Error::Open(_))) => {
+                log::error!("{e}");
+                if !wait_for_seat(&mut event_loop, &mut data) {
+                    log::info!("shutting down");
+                    return Ok(());
+                }
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
 
         super::setup::start(&mut data, &loop_handle, &socket_name);
 
-        let handoff = pump(&mut event_loop, &mut data, &mut udev, &loop_handle)?;
-
-        let Some(username) = handoff else {
-            // The loop ended without a launch: a signal asked wdm to stop. The
-            // greeter is killed by Greeter's Drop as `data` goes out of scope.
-            log::info!("shutting down");
-            return Ok(());
+        let handoff = match pump(&mut event_loop, &mut data, &mut udev, &loop_handle)? {
+            Pumped::HandOff(username) => Some(username),
+            Pumped::SeatLost => None,
+            Pumped::Stopped => {
+                // The loop ended without a launch: a signal asked wdm to stop. The
+                // greeter is killed by Greeter's Drop as `data` goes out of scope.
+                log::info!("shutting down");
+                return Ok(());
+            }
         };
 
         // Everything that holds the display goes now, in this order: greeter
@@ -169,6 +200,22 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         data.state.forget_greeter();
         udev.release(&loop_handle, &data.state.display.clone());
         drop(udev);
+
+        let Some(username) = handoff else {
+            // A greeter that had nothing to draw on for a while is started anew,
+            // as after a session: the outputs it knew are gone. What was typed
+            // into it goes with it, and the rate limit does not (Login::reset).
+            data.state.login.reset();
+            data.state.login.clear_bindings();
+            // Whatever the lost seat still had to say must not reach the next one.
+            data.state.requests.clear();
+            if !wait_for_seat(&mut event_loop, &mut data) {
+                log::info!("shutting down");
+                return Ok(());
+            }
+            log::info!("taking the seat back");
+            continue;
+        };
 
         // Only now. `launch` is what makes the helper run pam_open_session, and
         // the whole reason the helper exists is that this line comes after the
@@ -248,24 +295,60 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// Run the event loop until a session should be launched or wdm should exit.
+/// Wait until somebody hands out the seat again. False if wdm is to stop before.
 ///
-/// Returns the name of the user whose session was validated, if one was. The
-/// session itself is held in the `Login` and is started by the caller, after the
-/// display has been released.
+/// For as long as it takes, unlike [`Udev::new`]: exiting would not bring it back,
+/// and five exits within a minute are the last that systemd restarts. A seatd that
+/// is away for a while, or a session that ends late, would leave a machine with no
+/// login prompt even once the seat is free.
+///
+/// What this opens it closes again. `Udev::new` first goes to wdm's own VT, and
+/// that must not happen before there is a greeter to be seen there: whoever is on
+/// a console to repair seatd would be thrown off it every second.
+fn wait_for_seat(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopData) -> bool {
+    let mut told = false;
+    loop {
+        // Not a sleep: this is what hears of `systemctl stop`.
+        if let Err(e) = event_loop.dispatch(Some(SEAT_POLL), data) {
+            log::error!("waiting for the seat: {e}");
+        }
+        if !data.state.running {
+            return false;
+        }
+        match seat::open() {
+            Ok(_) => return true,
+            Err(e) if !told => {
+                log::warn!("{e}; waiting for the seat");
+                told = true;
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Run the event loop until a session should be launched, the seat is gone, or
+/// wdm should exit.
+///
+/// The session itself is held in the `Login` and is started by the caller, after
+/// the display has been released.
 fn pump(
     event_loop: &mut EventLoop<'static, LoopData>,
     data: &mut LoopData,
     udev: &mut Udev,
     loop_handle: &LoopHandle<'static, LoopData>,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
+) -> Result<Pumped, Box<dyn std::error::Error>> {
     while data.state.running {
         udev.drain_requests(data, loop_handle);
         poll_greeter(data, loop_handle);
         data.state.cleanup_popups();
 
         if let Handled::HandOff { username } = handle_action(data, loop_handle) {
-            return Ok(Some(username));
+            return Ok(Pumped::HandOff(username));
+        }
+
+        // After the handoff, which gives the seat up anyway.
+        if udev.lost {
+            return Ok(Pumped::SeatLost);
         }
 
         let drew = udev.active && udev.render(data);
@@ -300,7 +383,7 @@ fn pump(
         }
     }
 
-    Ok(None)
+    Ok(Pumped::Stopped)
 }
 
 /// Make `vt` the foreground console, going to the kernel rather than the seat.
@@ -402,7 +485,7 @@ impl Udev {
         // took nine seconds must not then grant the GPU another ten.
         let deadline = Instant::now() + STARTUP_RETRY_TIMEOUT;
         let (session, notifier) = loop {
-            match LibSeatSession::new() {
+            match seat::open() {
                 Ok(pair) => break pair,
                 Err(e) if Instant::now() < deadline => {
                     log::debug!("seat not available yet ({e}), retrying");
@@ -418,10 +501,11 @@ impl Udev {
         let session_token = loop_handle.insert_source(notifier, |event, _, data| {
             // A VT switch away pauses the session: DRM commits would fail and
             // input belongs to whoever is in front now.
-            data.state.request(Request::SessionActive(matches!(
-                event,
-                SessionEvent::ActivateSession
-            )));
+            data.state.request(match event {
+                seat::Event::Activated => Request::SessionActive(true),
+                seat::Event::Paused => Request::SessionActive(false),
+                seat::Event::Lost => Request::SeatLost,
+            });
         })?;
 
         let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
@@ -470,6 +554,7 @@ impl Udev {
             session_token,
             device: None,
             active: true,
+            lost: false,
         };
 
         loop {
@@ -841,6 +926,11 @@ impl Udev {
                             device.output_manager.pause();
                         }
                     }
+                }
+
+                Request::SeatLost => {
+                    self.active = false;
+                    self.lost = true;
                 }
 
                 Request::RescanConnectors => rescan = true,
