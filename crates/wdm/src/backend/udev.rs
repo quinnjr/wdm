@@ -350,7 +350,9 @@ fn wait_for_seat(
                 return true;
             }
             Err(e) if !told => {
-                log::warn!("not free yet: {e}");
+                // libseat tries one backend after another and passes on what the last
+                // one said, which is not why seatd refused.
+                log::warn!("nobody hands out the seat, or somebody else has it ({e})");
                 told = true;
             }
             Err(_) => {}
