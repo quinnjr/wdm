@@ -65,6 +65,9 @@ const STARTUP_RETRY_TIMEOUT: Duration = Duration::from_secs(10);
 /// it refuses, and this may go on for long.
 const SEAT_POLL: Duration = Duration::from_secs(1);
 
+/// The highest VT that Linux has, `MAX_NR_CONSOLES`.
+const MAX_VT: u32 = 63;
+
 /// How long a pass waits for events when the last one drew nothing.
 ///
 /// See [`pump`]: this is the idle rate, not a responsiveness floor.
@@ -318,6 +321,7 @@ fn wait_for_seat(
     super::disarm_respawn(data, loop_handle);
     forget_login(data);
 
+    let mut told = false;
     let mut next = Instant::now() + SEAT_POLL;
     loop {
         // Not a sleep: this is what hears of `systemctl stop`.
@@ -334,10 +338,22 @@ fn wait_for_seat(
         }
         next = Instant::now() + SEAT_POLL;
 
-        if foreground_vt().is_none_or(|it| it == vt) && seat::open().is_ok() {
-            // Again: what a greeter wrote before it was killed is read only now.
-            forget_login(data);
-            return true;
+        // A vt that does not exist never comes to the front. The greeter is shown on
+        // whichever is there, then (see `activate_vt`).
+        if vt <= MAX_VT && foreground_vt().is_some_and(|it| it != vt) {
+            continue;
+        }
+        match seat::open() {
+            Ok(_) => {
+                // Again: what a greeter wrote before it was killed is read only now.
+                forget_login(data);
+                return true;
+            }
+            Err(e) if !told => {
+                log::warn!("not free yet: {e}");
+                told = true;
+            }
+            Err(_) => {}
         }
     }
 }
