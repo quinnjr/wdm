@@ -5,6 +5,11 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ## [Unreleased]
 
+### Fixed
+
+- The service asks for `seatd.service`. Where nobody had enabled that, the screen
+  stayed black: wdm has no seat without it.
+
 ## [0.10.3] — 2026-12-29
 
 The login screen comes back by itself when seatd is restarted, when the seat or

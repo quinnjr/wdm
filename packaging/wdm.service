@@ -4,6 +4,11 @@ Documentation=man:wdm(1)
 # systemd-user-sessions.service removes /run/nologin, so logins are permitted by
 # the time wdm offers a prompt.
 After=systemd-user-sessions.service plymouth-quit-wait.service
+# libseat asks seatd first. logind hands a seat only to a session, which wdm, as a
+# service, is not: without seatd it has no display. Wanted here, so that nobody has
+# to enable it; not required, as a system may run another service in its place.
+Wants=seatd.service
+After=seatd.service
 # Deliberately no Conflicts=: wdm's default VT is 7, which no getty is enabled
 # on, and tty1 stays a working text console — the recovery path when a
 # third-party greeter wedges. Conflicts=getty@tty1.service would stop that getty
