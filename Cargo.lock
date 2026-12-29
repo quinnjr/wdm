@@ -2380,7 +2380,6 @@ dependencies = [
  "input",
  "libc",
  "libloading",
- "libseat",
  "pkg-config",
  "profiling",
  "rand",
@@ -2971,13 +2970,14 @@ dependencies = [
 
 [[package]]
 name = "wdm"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "calloop 0.14.4",
  "env_logger",
  "fontdue",
  "freedesktop-desktop-entry",
  "libc",
+ "libseat",
  "log",
  "pam-client2",
  "serde",
@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "wdm-greeter"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "env_logger",
  "fontdue",
@@ -3012,7 +3012,7 @@ dependencies = [
 
 [[package]]
 name = "wdm-greeter-client"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "gdk4-wayland",
  "log",
@@ -3022,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "wdm-gtk-greeter"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "env_logger",
  "gtk4",
@@ -3035,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "wdm-protocol"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "wayland-backend",
  "wayland-client",
@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "wdm-webkit-greeter"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "env_logger",
  "gtk4",

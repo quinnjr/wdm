@@ -272,8 +272,8 @@ or
 .BR SIGINT .
 .TP
 .B 1
-Startup failed \(en no GPU on the seat, an unusable greeter account, a socket
-that could not be secured, or a fatal error while running.
+Startup failed \(en an unusable greeter account, a socket that could not be
+secured, or a fatal error while running.
 .TP
 .B 2
 Invalid command line.
@@ -286,6 +286,13 @@ The VT is switched to before the seat is opened, because seatd binds a client's
 session to whichever VT is foreground at that moment rather than allocating
 one. A session registered against a VT that is no longer in front is inactive,
 holds no DRM master, and cannot commit a frame.
+.PP
+A seat or a GPU that is missing or that somebody else holds does not end
+.BR wdm .
+It says so in its log and waits, for as long as it takes, so the unit stays
+active although there is no login screen. While it waits it takes the display
+only when its own VT is in front. Switching to that VT from another one makes it
+try again at once.
 .PP
 Ctrl+Alt+F\fIn\fR is handled by
 .B wdm

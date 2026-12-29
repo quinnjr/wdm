@@ -1,7 +1,7 @@
 {
   "name": "wdm-webkit-theme-react",
   "private": true,
-  "version": "0.10.2",
+  "version": "0.10.3",
   "type": "module",
   "description": "A React theme for wdm-webkit-greeter. Built with Vite, tested with Vitest.",
   "scripts": {
@@ -21,7 +21,7 @@
     "@vitejs/plugin-react": "5.1.0",
     "jsdom": "^27.4.0",
     "tailwindcss": "4.3.3",
-    "vite": "7.2.2",
-    "vitest": "3.2.4"
+    "vite": "7.3.8",
+    "vitest": "5.0.5"
   }
 }

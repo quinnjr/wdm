@@ -11,10 +11,11 @@ env_logger = "0.11.11"
 fontdue = "0.9.4"
 freedesktop-desktop-entry = "0.8.1"
 libc = "0.2.189"
+libseat = { version = "0.2.4", default-features = false }
 log.workspace = true
 pam-client2 = { version = "0.5.5", default-features = false }
 serde.workspace = true
-smithay = { version = "0.7.0", default-features = false, features = ["backend_drm", "backend_egl", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "renderer_gl", "wayland_frontend", "desktop", "use_system_lib", "backend_gbm"] }
+smithay = { version = "0.7.0", default-features = false, features = ["backend_drm", "backend_egl", "backend_libinput", "backend_session", "backend_udev", "backend_winit", "renderer_gl", "wayland_frontend", "desktop", "use_system_lib", "backend_gbm"] }
 thiserror.workspace = true
 toml.workspace = true
 # smithay emits its diagnostics through `tracing`, not `log`: every atomic

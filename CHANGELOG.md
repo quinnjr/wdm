@@ -5,6 +5,39 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ## [Unreleased]
 
+## [0.10.3] — 2026-12-29
+
+The login screen comes back by itself when seatd is restarted, when the seat or
+the GPU is busy, and when the GPU appears late.
+
+### Fixed
+
+- wdm no longer dies when seatd goes away under the login screen, as it does when
+  seatd is restarted. The connection to it was lost, which smithay's session
+  treats as impossible: wdm panicked, or, where libseat had not noticed yet, span
+  behind a login screen that no longer answered. It now waits for the seat, takes
+  it back and starts the greeter anew. The limit on failed logins is kept.
+- A seat or a GPU that somebody else holds for longer than ten seconds, such as a
+  session that is slow to end, no longer makes wdm exit. Five such exits within a
+  minute are the last that systemd restarts, which left the machine without a
+  login screen. wdm waits for as long as it takes. A GPU that cannot be used at
+  all is an error in the log about once a minute instead of a failed unit.
+- A GPU that could not be used at the first try, because the session's compositor
+  still had it, was not handed back to the seat. seatd before 0.9.3 and logind
+  refuse to open it again then, so every further try failed too.
+- A GPU that appears while another console is in front, or that cannot be used at
+  once, is tried again. It was given up after one try. Where there are several and
+  the preferred one cannot be used, the others are tried.
+- The WebKit greeter stayed grey when the GPU appeared only after it had been
+  started. The greeter is started anew then, also one that had been given up
+  because it could not run without a GPU.
+- The screen that says why there is no greeter had no text where none of a few font
+  files was installed. Any font that has letters is used then.
+- Requests that a greeter had written before it was replaced could begin or cancel
+  an attempt of the next one.
+- While it waits, wdm leaves whoever is on another console there. The login screen
+  returns when its own VT is in front.
+
 ## [0.10.2] — 2026-08-25
 
 The WebKit greeter's session dropdown now keeps the entry you click on.
@@ -748,7 +781,8 @@ the loginable uid range are refused at launch even when PAM authenticates them.
 
 [Keep a Changelog]: https://keepachangelog.com/en/1.1.0/
 [Semantic Versioning]: https://semver.org/spec/v2.0.0.html
-[Unreleased]: https://github.com/quinnjr/wdm/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/quinnjr/wdm/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/quinnjr/wdm/releases/tag/v0.10.3
 [0.10.2]: https://github.com/quinnjr/wdm/releases/tag/v0.10.2
 [0.10.1]: https://github.com/quinnjr/wdm/releases/tag/v0.10.1
 [0.10.0]: https://github.com/quinnjr/wdm/releases/tag/v0.10.0
