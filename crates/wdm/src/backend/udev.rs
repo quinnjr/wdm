@@ -177,9 +177,8 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let mut udev = match Udev::new(&loop_handle, &mut data, vt) {
             Ok(udev) => udev,
             // Somebody else holds the seat, or nobody hands it out. Nothing has
-            // been registered yet, so this can start over.
+            // been registered yet, so this can start over. `wait_for_seat` logs it.
             Err(e) if matches!(e.downcast_ref(), Some(seat::Error::Open(_))) => {
-                log::warn!("nobody hands out the seat, or somebody else has it ({e})");
                 if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, SEAT_POLL) {
                     log::info!("shutting down");
                     return Ok(());
