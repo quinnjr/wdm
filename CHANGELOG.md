@@ -5,6 +5,11 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ## [Unreleased]
 
+## [0.10.3] — 2026-12-29
+
+The login screen comes back by itself when seatd is restarted, when the seat or
+the GPU is busy, and when the GPU appears late.
+
 ### Fixed
 
 - wdm no longer dies when seatd goes away under the login screen, as it does when
@@ -776,7 +781,8 @@ the loginable uid range are refused at launch even when PAM authenticates them.
 
 [Keep a Changelog]: https://keepachangelog.com/en/1.1.0/
 [Semantic Versioning]: https://semver.org/spec/v2.0.0.html
-[Unreleased]: https://github.com/quinnjr/wdm/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/quinnjr/wdm/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/quinnjr/wdm/releases/tag/v0.10.3
 [0.10.2]: https://github.com/quinnjr/wdm/releases/tag/v0.10.2
 [0.10.1]: https://github.com/quinnjr/wdm/releases/tag/v0.10.1
 [0.10.0]: https://github.com/quinnjr/wdm/releases/tag/v0.10.0
