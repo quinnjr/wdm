@@ -5,6 +5,12 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ## [Unreleased]
 
+### Fixed
+
+- The service starts `seatd.service`, and the rpm requires `seatd`. Where that was
+  not enabled, as on a fresh Arch or Fedora, wdm got no seat and the screen stayed
+  black.
+
 ## [0.10.3] — 2026-12-29
 
 The login screen comes back by itself when seatd is restarted, when the seat or

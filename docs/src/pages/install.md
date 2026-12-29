@@ -159,6 +159,9 @@ the directory to the unprivileged greeter account would hand that account a
 directory root creates and renames files in, which is a symlink-attack
 surface.
 
+seatd has to be installed: wdm gets its seat from it. The unit starts it, so it
+need not be enabled. (Debian's libseat can do without.)
+
 Then `systemctl enable wdm.service`. The unit aliases itself to
 `display-manager.service`.
 

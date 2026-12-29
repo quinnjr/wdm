@@ -63,6 +63,9 @@ priority = "optional"
 # stating is how one of them later gets it wrong. getent is glibc's and needs no
 # entry.
 depends = "libc6, libinput10, libseat1, libsystemd0, libdrm2, libgbm1, libegl1, libxkbcommon0, libpam0g, systemd, passwd, wdm-greeter | wdm-gtk-greeter | wdm-webkit-greeter"
+# Not needed for a login screen, as Debian's libseat has a server built in; with it
+# wdm gets its seat in the same way as elsewhere.
+recommends = "seatd"
 conf-files = ["/etc/wdm/wdm.toml", "/etc/pam.d/wdm"]
 maintainer-scripts = "../../packaging/deb"
 assets = [
@@ -141,6 +144,9 @@ assets = [
 [package.metadata.generate-rpm.requires]
 libinput = "*"
 libseat = "*"
+# Its own package on Fedora, which libseat does not ask for, and the one that has a
+# seat for wdm: Fedora's libseat has no server built in.
+seatd = "*"
 systemd-libs = "*"
 libdrm = "*"
 mesa-libgbm = "*"
