@@ -41,6 +41,7 @@ use smithay::utils::DeviceFd;
 
 use crate::comp::{LoopData, Wdm};
 use crate::config::{self, Config};
+use crate::login::Action;
 use crate::render::WdmElement;
 
 use super::seat::{self, SeatSession};
@@ -1189,11 +1190,18 @@ impl Udev {
                             // Another one that came with it can be used.
                             self.start_over = None;
                         }
-                        // A greeter that began with no GPU may never paint on this one:
-                        // the WebKit one stays grey. Nobody has seen it yet. Starting over
-                        // brings a new one as well.
-                        if self.device.is_some() && self.start_over.is_none() {
-                            super::restart_greeter(data, loop_handle, None, Duration::ZERO);
+                        // A greeter that began with no GPU, or with another, may never
+                        // paint on this one: the WebKit one stays grey. One that cannot run
+                        // without has been given up by now, and that was no fault of its
+                        // own. Queued, so that a login that is through already goes first.
+                        // Starting over brings a new greeter as well.
+                        if self.device.is_some() {
+                            data.state.greeter.forgive();
+                            data.state.give_up_reason = None;
+                            if self.start_over.is_none() {
+                                data.state
+                                    .queue_action(Action::RestartGreeter { error: None });
+                            }
                         }
                     }
                 }

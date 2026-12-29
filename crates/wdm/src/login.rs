@@ -831,6 +831,12 @@ impl Dispatch<WdmGreeterV1, ()> for Wdm {
             log::debug!("ignoring a greeter request made after the handoff");
             return;
         }
+        if !state.login.bound.contains(resource) {
+            // The same bytes, after the greeter was only replaced: they would begin or
+            // cancel an attempt that belongs to the next one.
+            log::debug!("ignoring a request of a greeter that is gone");
+            return;
+        }
 
         let action = match request {
             wdm_greeter_v1::Request::CreateSession { username } => {
@@ -2274,6 +2280,24 @@ mod tests {
                 .any(|m| m.opcode == wire::AUTH_OK),
             "the surviving greeter stopped receiving events"
         );
+    }
+
+    #[test]
+    fn a_greeter_that_was_replaced_cannot_cancel_the_next_ones_attempt() {
+        for is_bound in [true, false] {
+            let mut h = Harness::new(vec![test_user("")], None);
+            let mut old = h.bind_greeter(2);
+            if !is_bound {
+                h.state.login.clear_bindings();
+            }
+            h.state.login.phase = Phase::Authenticating;
+
+            old.destroy_greeter();
+            h.dispatch();
+
+            let is_cancelled = matches!(h.state.login.phase, Phase::Idle);
+            assert_eq!(is_cancelled, is_bound);
+        }
     }
 
     /// Assert `client` was sent exactly the given protocol error on the

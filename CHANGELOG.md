@@ -24,7 +24,10 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
   once, is tried again. It was given up after one try. Where there are several and
   the preferred one cannot be used, the others are tried.
 - The WebKit greeter stayed grey when the GPU appeared only after it had been
-  started. The greeter is started anew then.
+  started. The greeter is started anew then, also one that had been given up
+  because it could not run without a GPU.
+- Requests that a greeter had written before it was replaced could begin or cancel
+  an attempt of the next one.
 - While it waits, wdm leaves whoever is on another console there. The login screen
   returns when its own VT is in front.
 
