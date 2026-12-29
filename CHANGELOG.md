@@ -8,10 +8,14 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 ## [0.10.3] — 2026-12-29
 
 The login screen comes back by itself when seatd is restarted, when the seat or
-the GPU is busy, and when the GPU appears late.
+the GPU is busy, and when the GPU appears late. wdm starts seatd by
+itself.
 
 ### Fixed
 
+- The service starts `seatd.service`, and the rpm requires `seatd`. Where that was
+  not enabled, as on a fresh Arch or Fedora, wdm got no seat and the screen stayed
+  black.
 - wdm no longer dies when seatd goes away under the login screen, as it does when
   seatd is restarted. The connection to it was lost, which smithay's session
   treats as impossible: wdm panicked, or, where libseat had not noticed yet, span

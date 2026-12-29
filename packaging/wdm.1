@@ -287,6 +287,15 @@ session to whichever VT is foreground at that moment rather than allocating
 one. A session registered against a VT that is no longer in front is inactive,
 holds no DRM master, and cannot commit a frame.
 .PP
+The seat comes from
+.BR seatd (1),
+which the unit starts along with
+.BR wdm .
+logind gives one only to a session, and
+.B wdm
+is not in one. Where seatd is not installed there is no login screen, unless
+libseat was built with a server of its own, as on Debian.
+.PP
 A seat or a GPU that is missing or that somebody else holds does not end
 .BR wdm .
 It says so in its log and waits, for as long as it takes, so the unit stays
