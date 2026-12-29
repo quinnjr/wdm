@@ -212,6 +212,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let vt = data.state.config.vt;
     let mut gpu_pause = GPU_PAUSE;
+    let mut had_no_gpu = false;
 
     loop {
         let mut udev = match Udev::new(&loop_handle, &mut data, vt) {
@@ -228,6 +229,10 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(e),
         };
 
+        if udev.device.is_some() && std::mem::take(&mut had_no_gpu) {
+            forgive_greeter(&mut data);
+        }
+
         let pumped = match udev.start_over {
             Some(why) => Pumped::StartOver(why),
             None => {
@@ -236,6 +241,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 pump(&mut event_loop, &mut data, &mut udev, &loop_handle)?
             }
         };
+        had_no_gpu |= udev.device.is_none();
         let handoff = match pumped {
             Pumped::HandOff(username) => Ok(username),
             Pumped::StartOver(why) => Err(why),
@@ -432,6 +438,13 @@ fn wait_for_seat(
             Err(_) => {}
         }
     }
+}
+
+/// Give a greeter that was given up another chance, now that there is a GPU: one that
+/// cannot run without has used up its tries by then.
+fn forgive_greeter(data: &mut LoopData) {
+    data.state.greeter.forgive();
+    data.state.give_up_reason = None;
 }
 
 /// Drop what a greeter that is gone has begun, and what the lost seat still had to
@@ -1191,13 +1204,11 @@ impl Udev {
                             self.start_over = None;
                         }
                         // A greeter that began with no GPU, or with another, may never
-                        // paint on this one: the WebKit one stays grey. One that cannot run
-                        // without has been given up by now, and that was no fault of its
-                        // own. Queued, so that a login that is through already goes first.
-                        // Starting over brings a new greeter as well.
+                        // paint on this one: the WebKit one stays grey. Queued, so that a
+                        // login that is through already goes first. Starting over brings a
+                        // new greeter as well.
                         if self.device.is_some() {
-                            data.state.greeter.forgive();
-                            data.state.give_up_reason = None;
+                            forgive_greeter(data);
                             if self.start_over.is_none() {
                                 data.state
                                     .queue_action(Action::RestartGreeter { error: None });
