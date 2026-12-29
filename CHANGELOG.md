@@ -12,10 +12,11 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
   treats as impossible: wdm panicked, or, where libseat had not noticed yet, span
   behind a login screen that no longer answered. It now waits for the seat, takes
   it back and starts the greeter anew. The limit on failed logins is kept.
-- A seat that somebody else holds for longer than ten seconds, such as a session
-  that is slow to end, no longer makes wdm exit. Five such exits within a minute
-  are the last that systemd restarts, which left the machine without a login
-  screen. wdm waits for as long as it takes.
+- A seat or a GPU that somebody else holds for longer than ten seconds, such as a
+  session that is slow to end, no longer makes wdm exit. Five such exits within a
+  minute are the last that systemd restarts, which left the machine without a
+  login screen. wdm waits for as long as it takes. A GPU that cannot be used at
+  all is an error in the log every twenty seconds instead of a failed unit.
 - While it waits, wdm leaves whoever is on another console there. The login screen
   returns when its own VT is in front.
 

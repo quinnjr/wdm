@@ -49,21 +49,27 @@ use super::{Handled, Request, handle_action, poll_greeter};
 /// first so a greeter that draws translucency gets it.
 const COLOR_FORMATS: &[Fourcc] = &[Fourcc::Argb8888, Fourcc::Xrgb8888];
 
-/// How long [`Udev::new`] keeps retrying before giving up.
+/// How long [`Udev::new`] keeps retrying before it lets go of what it has.
 ///
 /// It covers the seat *and* the GPU, because the settling race is the same one
 /// twice: after a session exits, logind needs a moment to tear the previous
 /// session down, and the compositor that just released the DRM node needs a
 /// moment for the kernel to actually free it — `DrmDevice::new` runs immediately
-/// after. Retrying rather than failing outright matters because failing here
-/// leaves the machine with no login prompt at all, and with `Restart=always` and
-/// `StartLimitBurst=5` in the unit, five such failures leave it that way
-/// permanently.
+/// after. Neither is the end when it is over: [`wait_for_seat`] is what follows,
+/// with the display released. Exiting would leave the machine with no login prompt
+/// at all, for good after five times, with `Restart=always` and `StartLimitBurst=5`
+/// in the unit.
 const STARTUP_RETRY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long [`wait_for_seat`] waits from one try to the next. seatd logs each that
 /// it refuses, and this may go on for long.
 const SEAT_POLL: Duration = Duration::from_secs(1);
+
+/// How long the display is left alone when the GPU could not be used for all of
+/// [`STARTUP_RETRY_TIMEOUT`]. Until the next try the console takes keys again, so
+/// that whoever has to see to it can switch to another one, where wdm leaves them
+/// alone (see [`wait_for_seat`]).
+const GPU_PAUSE: Duration = Duration::from_secs(10);
 
 /// The highest VT that Linux has, `MAX_NR_CONSOLES`.
 const MAX_VT: u32 = 63;
@@ -138,16 +144,18 @@ struct Udev {
     /// and input are both suspended, because touching DRM without master fails
     /// and delivering input to a greeter nobody can see is pointless.
     active: bool,
-    /// The seat is gone, and all that was opened on it is of no use any more.
-    lost: bool,
+    /// The display has to be released and taken anew, after this long: the seat is
+    /// gone, and all that was opened on it is of no use any more, or the GPU cannot
+    /// be used yet.
+    start_over: Option<Duration>,
 }
 
 /// Why [`pump`] ended.
 enum Pumped {
     /// This user's session has been validated and is to have the display.
     HandOff(String),
-    /// The seat has to be taken anew.
-    SeatLost,
+    /// The display has to be taken anew, after this long.
+    StartOver(Duration),
     /// Something asked wdm to stop.
     Stopped,
 }
@@ -171,8 +179,8 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             // Somebody else holds the seat, or nobody hands it out. Nothing has
             // been registered yet, so this can start over.
             Err(e) if matches!(e.downcast_ref(), Some(seat::Error::Open(_))) => {
-                log::error!("{e}");
-                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt) {
+                log::warn!("nobody hands out the seat, or somebody else has it ({e})");
+                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, SEAT_POLL) {
                     log::info!("shutting down");
                     return Ok(());
                 }
@@ -181,15 +189,16 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(e),
         };
 
-        let pumped = if udev.lost {
-            Pumped::SeatLost
-        } else {
-            super::setup::start(&mut data, &loop_handle, &socket_name);
-            pump(&mut event_loop, &mut data, &mut udev, &loop_handle)?
+        let pumped = match udev.start_over {
+            Some(after) => Pumped::StartOver(after),
+            None => {
+                super::setup::start(&mut data, &loop_handle, &socket_name);
+                pump(&mut event_loop, &mut data, &mut udev, &loop_handle)?
+            }
         };
         let handoff = match pumped {
-            Pumped::HandOff(username) => Some(username),
-            Pumped::SeatLost => None,
+            Pumped::HandOff(username) => Ok(username),
+            Pumped::StartOver(after) => Err(after),
             Pumped::Stopped => {
                 // The loop ended without a launch: a signal asked wdm to stop. The
                 // greeter is killed by Greeter's Drop as `data` goes out of scope.
@@ -208,16 +217,19 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         udev.release(&loop_handle, &data.state.display.clone());
         drop(udev);
 
-        let Some(username) = handoff else {
+        let username = match handoff {
+            Ok(username) => username,
             // A greeter that had nothing to draw on for a while is started anew,
             // as after a session: the outputs it knew are gone. What was typed
             // into it goes with it, and the rate limit does not (Login::reset).
-            if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt) {
-                log::info!("shutting down");
-                return Ok(());
+            Err(after) => {
+                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, after) {
+                    log::info!("shutting down");
+                    return Ok(());
+                }
+                log::info!("taking the seat back");
+                continue;
             }
-            log::info!("taking the seat back");
-            continue;
         };
 
         // Only now. `launch` is what makes the helper run pam_open_session, and
@@ -298,7 +310,8 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// Wait until somebody hands out the seat again. False if wdm is to stop before.
+/// Wait until somebody hands out the seat again, for `after` at least. False if wdm
+/// is to stop before.
 ///
 /// For as long as it takes, unlike [`Udev::new`]: exiting would not bring it back,
 /// and five exits within a minute are the last that systemd restarts. A seatd that
@@ -315,6 +328,7 @@ fn wait_for_seat(
     data: &mut LoopData,
     loop_handle: &LoopHandle<'static, LoopData>,
     vt: u32,
+    after: Duration,
 ) -> bool {
     log::warn!("waiting for the seat, on vt {vt}");
     // A greeter that crashed just before would be started with nothing to draw on.
@@ -322,7 +336,7 @@ fn wait_for_seat(
     forget_login(data);
 
     let mut told = false;
-    let mut next = Instant::now() + SEAT_POLL;
+    let mut next = Instant::now() + after;
     loop {
         // Not a sleep: this is what hears of `systemctl stop`.
         let left = next.saturating_duration_since(Instant::now());
@@ -330,6 +344,9 @@ fn wait_for_seat(
             log::error!("waiting for the seat: {e}");
             std::thread::sleep(SEAT_POLL);
         }
+        // Again: what a greeter wrote before it was killed is read only now, and
+        // would have a PAM helper wait for answers that nobody gives.
+        forget_login(data);
         if !data.state.running {
             return false;
         }
@@ -344,14 +361,10 @@ fn wait_for_seat(
             continue;
         }
         match seat::open() {
-            Ok(_) => {
-                // Again: what a greeter wrote before it was killed is read only now.
-                forget_login(data);
-                return true;
-            }
+            Ok(_) => return true,
             Err(e) if !told => {
-                // libseat tries one backend after another and passes on what the last
-                // one said, which is not why seatd refused.
+                // libseat tries one backend after another and says only ENOSYS when all
+                // fail, which is not why seatd refused.
                 log::warn!("nobody hands out the seat, or somebody else has it ({e})");
                 told = true;
             }
@@ -390,8 +403,8 @@ fn pump(
         }
 
         // After the handoff, which gives the seat up anyway.
-        if udev.lost {
-            return Ok(Pumped::SeatLost);
+        if let Some(after) = udev.start_over {
+            return Ok(Pumped::StartOver(after));
         }
 
         let drew = udev.active && udev.render(data);
@@ -624,7 +637,7 @@ impl Udev {
             session_token,
             device: None,
             active: true,
-            lost: false,
+            start_over: None,
         };
 
         loop {
@@ -652,14 +665,22 @@ impl Udev {
                     // what has been registered.
                     Err(e) if !udev.session.is_connected() => {
                         log::warn!("the seat went away while opening {}: {e}", path.display());
-                        udev.lost = true;
+                        udev.start_over = Some(SEAT_POLL);
                         break;
                     }
                     Err(e) if Instant::now() < deadline => {
                         log::debug!("opening {} failed ({e}), retrying", path.display());
                         std::thread::sleep(Duration::from_millis(200));
                     }
-                    Err(e) => return Err(e),
+                    // Whoever has it need not be known to the one who handed us the
+                    // seat: a compositor that is slow to end may have its devices from
+                    // logind, and libseat falls back to a server of its own when seatd
+                    // refuses. Exiting would be the last of it after five times.
+                    Err(e) => {
+                        log::error!("opening {}: {e}", path.display());
+                        udev.start_over = Some(GPU_PAUSE);
+                        break;
+                    }
                 },
 
                 None if Instant::now() < deadline => {
@@ -1007,7 +1028,7 @@ impl Udev {
 
                 Request::SeatLost => {
                     self.active = false;
-                    self.lost = true;
+                    self.start_over = Some(SEAT_POLL);
                 }
 
                 Request::RescanConnectors => rescan = true,

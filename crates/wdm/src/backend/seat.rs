@@ -280,8 +280,11 @@ impl EventSource for Notifier {
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
+        // Done already when the seat was lost, and calloop asks again on removal.
+        if self.token.take().is_none() {
+            return Ok(());
+        }
         self.events.unregister(poll)?;
-        self.token = None;
         poll.unregister(&self.inner.connection)
     }
 }
