@@ -7,6 +7,7 @@
 //! Produces a plain RGBA8 image rather than talking to a renderer, so both
 //! backends can upload it the same way.
 
+use std::path::Path;
 use std::sync::OnceLock;
 
 use fontdue::layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle, WrapStyle};
@@ -15,15 +16,12 @@ use fontdue::{Font, FontSettings};
 /// Fonts to try, in order. Any of these being present is enough; wdm does not
 /// depend on a particular one because a minimal system may have only one.
 ///
-/// ponytail: a hard-coded list rather than fontconfig. The ceiling is that a
-/// system whose only font is not on it gets a wordless red screen — the three
-/// families here cover every supported distribution's minimal install, but a
-/// container image or an embedded rootfs with, say, only Roboto does not, and
-/// nothing renders in a script these faces do not cover. The upgrade path is
-/// `fontconfig`'s `FcFontMatch` for `sans-serif`, which is one dependency and
-/// one call; it is not taken because this is the path that runs when everything
-/// else has already failed, and a library that reads caches, opens config files
-/// and can itself fail is a poor thing to reach for there.
+/// ponytail: a hard-coded list rather than fontconfig, and any font that has letters
+/// where none of these is installed (see [`any_font`]). Nothing renders in a script
+/// the face does not cover. The upgrade path is `fontconfig`'s `FcFontMatch` for
+/// `sans-serif`, which is one dependency and one call; it is not taken because this is
+/// the path that runs when everything else has already failed, and a library that reads
+/// caches, opens config files and can itself fail is a poor thing to reach for there.
 const FONT_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -33,6 +31,13 @@ const FONT_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/TTF/Inter-Regular.ttf",
 ];
+
+/// Where distributions install fonts, each package in a directory of its own.
+const FONT_ROOT: &str = "/usr/share/fonts";
+
+/// Font files that [`any_font`] reads at most. They can be tens of megabytes each, and
+/// this runs in the event loop.
+const MAX_FONTS_READ: usize = 8;
 
 /// Background: a dark red, unambiguously "something is wrong" without being a
 /// pure black screen that reads as a dead machine.
@@ -66,12 +71,55 @@ fn font() -> Option<&'static Font> {
                 Err(e) => log::debug!("{path} is not a usable font: {e}"),
             }
         }
+        if let Some(font) = any_font(Path::new(FONT_ROOT)) {
+            return Some(font);
+        }
         // Not fatal: the coloured background still tells the user the machine is
         // alive and in a failed state.
         log::warn!("no usable font found, error screen will have no text");
         None
     })
     .as_ref()
+}
+
+/// A font below `root` that has letters, plain faces first.
+fn any_font(root: &Path) -> Option<Font> {
+    let mut found = Vec::new();
+    let mut directories = vec![(root.to_owned(), 0)];
+    while let Some((directory, depth)) = directories.pop() {
+        for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            // Not `Path::is_dir`, which would follow a link in circles.
+            let is_directory = entry.file_type().is_ok_and(|it| it.is_dir());
+            let extension = path.extension().and_then(|it| it.to_str());
+            if is_directory && depth < 4 {
+                directories.push((path, depth + 1));
+            } else if matches!(extension, Some("ttf" | "otf" | "ttc")) {
+                found.push(path);
+            }
+        }
+    }
+
+    found.sort_by_cached_key(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let is_special = [
+            "Italic", "Oblique", "Mono", "Emoji", "Symbol", "Icon", "Math",
+        ]
+        .iter()
+        .any(|it| name.contains(it));
+        (is_special, !name.contains("Regular"), path.clone())
+    });
+    found.into_iter().take(MAX_FONTS_READ).find_map(|path| {
+        let bytes = std::fs::read(&path).ok()?;
+        let font = Font::from_bytes(bytes, FontSettings::default()).ok()?;
+        let has_letters = "switch to tty1"
+            .chars()
+            .all(|c| font.lookup_glyph_index(c) != 0);
+        has_letters.then(|| {
+            log::debug!("error screen using font {}", path.display());
+            font
+        })
+    })
 }
 
 /// Render the message centred on a `width` by `height` image.
@@ -187,6 +235,24 @@ mod tests {
         for pixel in image.data.chunks(4) {
             assert_eq!(pixel[3], 0xff);
         }
+    }
+
+    #[test]
+    fn a_font_is_found_wherever_it_is_installed() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(any_font(root.path()).is_none());
+
+        let directory = root.path().join("some/family");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::os::unix::fs::symlink(root.path(), directory.join("circle")).unwrap();
+        std::fs::write(directory.join("A-Regular.ttf"), "no font").unwrap();
+        assert!(any_font(root.path()).is_none());
+
+        let Some(path) = FONT_CANDIDATES.iter().find(|it| Path::new(it).exists()) else {
+            return; // None to try it with on this machine.
+        };
+        std::fs::copy(path, directory.join("B.ttf")).unwrap();
+        assert!(any_font(root.path()).is_some());
     }
 
     #[test]
