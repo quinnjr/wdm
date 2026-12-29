@@ -738,7 +738,18 @@ impl Udev {
                     // refuses. Exiting would be the last of it after five times.
                     Err(e) => {
                         log::error!("opening {}: {e}", path.display());
-                        udev.start_over = Some(StartOver::GpuBusy);
+                        // One that cannot drive a display at all, perhaps. Only now, so
+                        // that the preferred one is not passed over for being busy for
+                        // a moment.
+                        let others = all_gpus(&seat_name).unwrap_or_default();
+                        let has_opened = others.iter().filter(|it| **it != path).any(|it| {
+                            udev.open_device(it, loop_handle, data)
+                                .inspect_err(|e| log::error!("opening {}: {e}", it.display()))
+                                .is_ok()
+                        });
+                        if !has_opened {
+                            udev.start_over = Some(StartOver::GpuBusy);
+                        }
                         break;
                     }
                 },
@@ -1117,7 +1128,7 @@ impl Udev {
                 Request::RescanConnectors => rescan = true,
 
                 Request::DeviceAdded(path) => {
-                    if self.device.is_none() {
+                    if self.device.is_none() && is_card(&path) {
                         log::info!("gpu {} appeared", path.display());
                         if let Err(e) = self.open_device(&path, loop_handle, data) {
                             // Its driver may have been loaded from another console, and
@@ -1125,6 +1136,9 @@ impl Udev {
                             // would tell of this device again.
                             log::error!("opening {}: {e}", path.display());
                             self.start_over = Some(StartOver::GpuBusy);
+                        } else if matches!(self.start_over, Some(StartOver::GpuBusy)) {
+                            // Another one that came with it can be used.
+                            self.start_over = None;
                         }
                     }
                 }
@@ -1317,6 +1331,15 @@ impl Udev {
 const CLEAR: smithay::backend::renderer::Color32F =
     smithay::backend::renderer::Color32F::new(0.05, 0.05, 0.07, 1.0);
 
+/// Whether a DRM node is one that displays are driven through.
+///
+/// A GPU has a render node, `renderD128`, as well, which udev tells of on its own and
+/// usually first. That one is for drawing only.
+fn is_card(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"card"))
+}
+
 /// Choose the mode to set on a connector.
 ///
 /// A configured mode wins if the connector actually reports it; otherwise the
@@ -1482,6 +1505,14 @@ mod tests {
             height,
             refresh_mhz,
         })
+    }
+
+    #[test]
+    fn a_render_node_is_no_card() {
+        assert!(is_card(Path::new("/dev/dri/card0")));
+        assert!(is_card(Path::new("/dev/dri/card12")));
+        assert!(!is_card(Path::new("/dev/dri/renderD128")));
+        assert!(!is_card(Path::new("/dev/dri/controlD64")));
     }
 
     #[test]

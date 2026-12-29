@@ -21,7 +21,8 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
   still had it, was not handed back to the seat. seatd before 0.9.3 and logind
   refuse to open it again then, so every further try failed too.
 - A GPU that appears while another console is in front, or that cannot be used at
-  once, is tried again. It was given up after one try.
+  once, is tried again. It was given up after one try. Where there are several and
+  the preferred one cannot be used, the others are tried.
 - While it waits, wdm leaves whoever is on another console there. The login screen
   returns when its own VT is in front.
 
