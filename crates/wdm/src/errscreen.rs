@@ -7,6 +7,7 @@
 //! Produces a plain RGBA8 image rather than talking to a renderer, so both
 //! backends can upload it the same way.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -24,6 +25,7 @@ use fontdue::{Font, FontSettings};
 /// caches, opens config files and can itself fail is a poor thing to reach for there.
 const FONT_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -90,7 +92,7 @@ fn load(path: &Path) -> Option<Font> {
     }
     let bytes = std::fs::read(path).ok()?;
     // `fontdue` panics on some damaged files, and this is no place to die for one.
-    let font = std::panic::catch_unwind(|| Font::from_bytes(bytes, FontSettings::default()));
+    let font = catch_unwind(|| Font::from_bytes(bytes, FontSettings::default()));
     let Ok(Ok(font)) = font else {
         log::debug!("{} is not a usable font", path.display());
         return None;
@@ -155,7 +157,11 @@ pub fn render(message: &str, width: i32, height: i32) -> Image {
     };
 
     if let Some(font) = font() {
-        draw_text(&mut image, font, message);
+        // As in `load`: a damaged font may only show itself here. What was drawn stays.
+        let drawn = catch_unwind(AssertUnwindSafe(|| draw_text(&mut image, font, message)));
+        if drawn.is_err() {
+            log::warn!("the font failed, the error screen may lack text");
+        }
     }
 
     image

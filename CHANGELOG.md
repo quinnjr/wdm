@@ -26,7 +26,7 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 - The WebKit greeter stayed grey when the GPU appeared only after it had been
   started. The greeter is started anew then, also one that had been given up
   because it could not run without a GPU.
-- The screen that says why there is no greeter had no text where none of seven font
+- The screen that says why there is no greeter had no text where none of a few font
   files was installed. Any font that has letters is used then.
 - Requests that a greeter had written before it was replaced could begin or cancel
   an attempt of the next one.
