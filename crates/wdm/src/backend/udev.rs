@@ -742,13 +742,16 @@ impl Udev {
                         // that the preferred one is not passed over for being busy for
                         // a moment.
                         let others = all_gpus(&seat_name).unwrap_or_default();
-                        let has_opened = others.iter().filter(|it| **it != path).any(|it| {
-                            udev.open_device(it, loop_handle, data)
-                                .inspect_err(|e| log::error!("opening {}: {e}", it.display()))
-                                .is_ok()
-                        });
-                        if !has_opened {
-                            udev.start_over = Some(StartOver::GpuBusy);
+                        let is_shown = others
+                            .iter()
+                            .filter(|it| **it != path)
+                            .any(|it| udev.try_other(it, loop_handle, data));
+                        if !is_shown {
+                            udev.start_over = Some(if udev.session.is_connected() {
+                                StartOver::GpuBusy
+                            } else {
+                                StartOver::SeatLost
+                            });
                         }
                         break;
                     }
@@ -806,6 +809,50 @@ impl Udev {
                 Err(e)
             }
         }
+    }
+
+    /// Open a card in place of the preferred one. Only if there is a display on it:
+    /// wdm would stay with it, dark, when the preferred one can be used again.
+    fn try_other(
+        &mut self,
+        path: &Path,
+        loop_handle: &LoopHandle<'static, LoopData>,
+        data: &mut LoopData,
+    ) -> bool {
+        if let Err(e) = self.open_device(path, loop_handle, data) {
+            log::error!("opening {}: {e}", path.display());
+            return false;
+        }
+        if self.has_outputs() {
+            return true;
+        }
+        log::info!("{} has no display", path.display());
+        self.close_device(loop_handle, data);
+        false
+    }
+
+    fn has_outputs(&self) -> bool {
+        (self.device.as_ref()).is_some_and(|device| !device.outputs.is_empty())
+    }
+
+    /// Let go of the GPU and keep the seat.
+    fn close_device(&mut self, loop_handle: &LoopHandle<'static, LoopData>, data: &mut LoopData) {
+        let Some(mut device) = self.device.take() else {
+            return;
+        };
+        loop_handle.remove(device.drm_token);
+        for (_, head) in device.outputs.drain() {
+            data.state.display.remove_global::<Wdm>(head.global);
+        }
+        let Device {
+            output_manager,
+            renderer,
+            seat_fd,
+            ..
+        } = device;
+        drop((output_manager, renderer));
+        self.hand_back(seat_fd);
+        data.state.set_outputs(Vec::new());
     }
 
     /// Tell the seat that a device is not used any more, once nothing else holds it.
@@ -1136,7 +1183,9 @@ impl Udev {
                             // would tell of this device again.
                             log::error!("opening {}: {e}", path.display());
                             self.start_over = Some(StartOver::GpuBusy);
-                        } else if matches!(self.start_over, Some(StartOver::GpuBusy)) {
+                        } else if self.has_outputs()
+                            && matches!(self.start_over, Some(StartOver::GpuBusy))
+                        {
                             // Another one that came with it can be used.
                             self.start_over = None;
                         }
@@ -1153,21 +1202,7 @@ impl Udev {
                         // greeter and the session list are still valid, so wdm
                         // keeps running rather than exiting.
                         log::error!("the gpu wdm was using was removed");
-                        if let Some(mut device) = self.device.take() {
-                            loop_handle.remove(device.drm_token);
-                            for (_, head) in device.outputs.drain() {
-                                data.state.display.remove_global::<Wdm>(head.global);
-                            }
-                            let Device {
-                                output_manager,
-                                renderer,
-                                seat_fd,
-                                ..
-                            } = device;
-                            drop((output_manager, renderer));
-                            self.hand_back(seat_fd);
-                        }
-                        data.state.set_outputs(Vec::new());
+                        self.close_device(loop_handle, data);
                     }
                 }
 
