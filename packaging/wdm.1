@@ -291,7 +291,8 @@ A seat or a GPU that is missing or that somebody else holds does not end
 .BR wdm .
 It says so in its log and waits, for as long as it takes, so the unit stays
 active although there is no login screen. While it waits it takes the display
-only when its own VT is in front.
+only when its own VT is in front. Switching to that VT from another one makes it
+try again at once.
 .PP
 Ctrl+Alt+F\fIn\fR is handled by
 .B wdm

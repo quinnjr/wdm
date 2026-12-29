@@ -74,7 +74,7 @@ const SEAT_POLL: Duration = Duration::from_secs(1);
 const GPU_PAUSE: Duration = Duration::from_secs(10);
 
 /// See [`GPU_PAUSE`].
-const MAX_GPU_PAUSE: Duration = Duration::from_secs(300);
+const MAX_GPU_PAUSE: Duration = Duration::from_secs(60);
 
 /// The highest VT that Linux has, `MAX_NR_CONSOLES`.
 const MAX_VT: u32 = 63;
@@ -218,7 +218,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             // Somebody else holds the seat, or nobody hands it out. Nothing has
             // been registered yet, so this can start over. `wait_for_seat` logs it.
             Err(e) if matches!(e.downcast_ref(), Some(seat::Error::Open(_))) => {
-                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, SEAT_POLL) {
+                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, Duration::ZERO) {
                     log::info!("shutting down");
                     return Ok(());
                 }
@@ -262,15 +262,15 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             // as after a session: the outputs it knew are gone. What was typed
             // into it goes with it, and the rate limit does not (Login::reset).
             Err(why) => {
-                let after = match why {
-                    StartOver::SeatLost => SEAT_POLL,
+                let pause = match why {
+                    StartOver::SeatLost => Duration::ZERO,
                     StartOver::GpuBusy => {
-                        let after = gpu_pause;
+                        let pause = gpu_pause;
                         gpu_pause = (gpu_pause * 2).min(MAX_GPU_PAUSE);
-                        after
+                        pause
                     }
                 };
-                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, after) {
+                if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, pause) {
                     log::info!("shutting down");
                     return Ok(());
                 }
@@ -357,8 +357,10 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// Wait until somebody hands out the seat again, for `after` at least. False if wdm
-/// is to stop before.
+/// Wait until somebody hands out the seat again. False if wdm is to stop before.
+///
+/// For `pause` at least, unless somebody comes back to wdm's VT from another one:
+/// they may have seen to what was wrong, and want to log in.
 ///
 /// For as long as it takes, unlike [`Udev::new`]: exiting would not bring it back,
 /// and five exits within a minute are the last that systemd restarts. A seatd that
@@ -375,15 +377,22 @@ fn wait_for_seat(
     data: &mut LoopData,
     loop_handle: &LoopHandle<'static, LoopData>,
     vt: u32,
-    after: Duration,
+    pause: Duration,
 ) -> bool {
-    log::warn!("waiting for the seat, on vt {vt}");
+    if pause.is_zero() {
+        log::warn!("waiting for the seat, on vt {vt}");
+    } else {
+        log::warn!("the gpu cannot be used, next try on vt {vt} in {pause:?}");
+    }
     // A greeter that crashed just before would be started with nothing to draw on.
     super::disarm_respawn(data, loop_handle);
     forget_login(data);
 
     let mut told = false;
-    let mut next = Instant::now() + after;
+    // Set while another VT is in front, for when ours is again.
+    let mut has_returned = false;
+    let pause_ends = Instant::now() + pause;
+    let mut next = Instant::now() + SEAT_POLL;
     loop {
         // Not a sleep: this is what hears of `systemctl stop`.
         let left = next.saturating_duration_since(Instant::now());
@@ -405,6 +414,10 @@ fn wait_for_seat(
         // A vt that does not exist never comes to the front. The greeter is shown on
         // whichever is there, then (see `activate_vt`).
         if vt <= MAX_VT && foreground_vt().is_some_and(|it| it != vt) {
+            has_returned = true;
+            continue;
+        }
+        if !has_returned && Instant::now() < pause_ends {
             continue;
         }
         match seat::open() {
@@ -1107,7 +1120,11 @@ impl Udev {
                     if self.device.is_none() {
                         log::info!("gpu {} appeared", path.display());
                         if let Err(e) = self.open_device(&path, loop_handle, data) {
+                            // Its driver may have been loaded from another console, and
+                            // while that is in front the seat opens nothing. Nobody
+                            // would tell of this device again.
                             log::error!("opening {}: {e}", path.display());
+                            self.start_over = Some(StartOver::GpuBusy);
                         }
                     }
                 }
@@ -1279,8 +1296,8 @@ impl Udev {
             for (_, head) in device.outputs.drain() {
                 display.remove_global::<Wdm>(head.global);
             }
-            // Dropping the manager and renderer closes the DRM fd, which is what
-            // actually drops master.
+            // Dropping the manager and renderer drops the last `DrmDeviceFd`, which
+            // is what gives up master.
             drop(device);
         }
 
