@@ -831,6 +831,12 @@ impl Dispatch<WdmGreeterV1, ()> for Wdm {
             log::debug!("ignoring a greeter request made after the handoff");
             return;
         }
+        if !state.login.bound.contains(resource) {
+            // The same bytes, after the greeter was only replaced: they would begin or
+            // cancel an attempt that belongs to the next one.
+            log::debug!("ignoring a request of a greeter that is gone");
+            return;
+        }
 
         let action = match request {
             wdm_greeter_v1::Request::CreateSession { username } => {
@@ -856,7 +862,19 @@ impl Dispatch<WdmGreeterV1, ()> for Wdm {
     }
 
     fn destroyed(state: &mut Self, _client: ClientId, resource: &WdmGreeterV1, _data: &()) {
+        let had = state.login.bound.len();
         state.login.bound.retain(|g| g != resource);
+
+        // Gone without `destroy`, as when its process ends. Mostly the backend hears of
+        // that by itself, but not of one that was replaced before its bind was read: it
+        // would leave an attempt behind that the next greeter is refused for. A login
+        // that is through goes on without a greeter.
+        if state.login.bound.len() < had
+            && !state.login.handed_off
+            && state.login.phase != Phase::Launching
+        {
+            state.login.reset();
+        }
     }
 }
 
@@ -2274,6 +2292,46 @@ mod tests {
                 .any(|m| m.opcode == wire::AUTH_OK),
             "the surviving greeter stopped receiving events"
         );
+    }
+
+    #[test]
+    fn a_greeter_that_hangs_up_takes_its_attempt_along_but_no_launch() {
+        for (phase, is_bound, is_left) in [
+            (Phase::Authenticating, true, false),
+            (Phase::Launching, true, true),
+            (Phase::Authenticating, false, true),
+        ] {
+            let mut h = Harness::new(vec![test_user("")], None);
+            let greeter = h.bind_greeter(2);
+            if !is_bound {
+                h.state.login.clear_bindings();
+            }
+            h.state.login.phase = phase;
+
+            drop(greeter);
+            h.dispatch();
+
+            assert!(h.state.login.bound.is_empty());
+            assert_eq!(h.state.login.phase != Phase::Idle, is_left, "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn a_greeter_that_was_replaced_cannot_cancel_the_next_ones_attempt() {
+        for is_bound in [true, false] {
+            let mut h = Harness::new(vec![test_user("")], None);
+            let mut old = h.bind_greeter(2);
+            if !is_bound {
+                h.state.login.clear_bindings();
+            }
+            h.state.login.phase = Phase::Authenticating;
+
+            old.destroy_greeter();
+            h.dispatch();
+
+            let is_cancelled = matches!(h.state.login.phase, Phase::Idle);
+            assert_eq!(is_cancelled, is_bound);
+        }
     }
 
     /// Assert `client` was sent exactly the given protocol error on the

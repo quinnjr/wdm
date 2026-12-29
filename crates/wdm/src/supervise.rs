@@ -320,6 +320,14 @@ impl Greeter {
         self.gave_up
     }
 
+    /// Begin counting anew, because what the greeter failed for may be gone.
+    ///
+    /// Never for anything a greeter can bring about itself.
+    pub fn forgive(&mut self) {
+        self.gave_up = false;
+        self.rapid_failures = 0;
+    }
+
     /// Launch the greeter.
     pub fn spawn(&mut self) -> Result<(), GreeterError> {
         if self.gave_up {
@@ -870,6 +878,10 @@ mod tests {
             Disposition::GaveUp { .. }
         ));
         assert!(g.gave_up());
+
+        g.forgive();
+        assert!(!g.gave_up());
+        assert_eq!(g.rapid_failures, 0);
     }
 
     #[test]
