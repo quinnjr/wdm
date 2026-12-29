@@ -23,6 +23,8 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 - A GPU that appears while another console is in front, or that cannot be used at
   once, is tried again. It was given up after one try. Where there are several and
   the preferred one cannot be used, the others are tried.
+- The WebKit greeter stayed grey when the GPU appeared only after it had been
+  started. The greeter is started anew then.
 - While it waits, wdm leaves whoever is on another console there. The login screen
   returns when its own VT is in front.
 

@@ -1189,6 +1189,12 @@ impl Udev {
                             // Another one that came with it can be used.
                             self.start_over = None;
                         }
+                        // A greeter that began with no GPU may never paint on this one:
+                        // the WebKit one stays grey. Nobody has seen it yet. Starting over
+                        // brings a new one as well.
+                        if self.device.is_some() && self.start_over.is_none() {
+                            super::restart_greeter(data, loop_handle, None, Duration::ZERO);
+                        }
                     }
                 }
 
