@@ -7,8 +7,9 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ### Fixed
 
-- The service asks for `seatd.service`. Where nobody had enabled that, the screen
-  stayed black: wdm has no seat without it.
+- The service starts `seatd.service`, and the rpm requires `seatd`. Where that was
+  not enabled, as on a fresh Arch or Fedora, wdm got no seat and the screen stayed
+  black.
 
 ## [0.10.3] — 2026-12-29
 

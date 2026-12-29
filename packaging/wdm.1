@@ -293,7 +293,8 @@ which the unit starts along with
 .BR wdm .
 logind gives one only to a session, and
 .B wdm
-is not in one.
+is not in one. Where seatd is not installed there is no login screen, unless
+libseat was built with a server of its own, as on Debian.
 .PP
 A seat or a GPU that is missing or that somebody else holds does not end
 .BR wdm .
