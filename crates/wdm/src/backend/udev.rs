@@ -11,6 +11,7 @@
 //! owns the display; that black moment is what every display manager does.
 
 use std::collections::HashMap;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -68,8 +69,12 @@ const SEAT_POLL: Duration = Duration::from_secs(1);
 /// How long the display is left alone when the GPU could not be used for all of
 /// [`STARTUP_RETRY_TIMEOUT`]. Until the next try the console takes keys again, so
 /// that whoever has to see to it can switch to another one, where wdm leaves them
-/// alone (see [`wait_for_seat`]).
+/// alone (see [`wait_for_seat`]). Twice as long after each try that failed, up to
+/// [`MAX_GPU_PAUSE`]: a GPU that never works is no reason to fill the log.
 const GPU_PAUSE: Duration = Duration::from_secs(10);
+
+/// See [`GPU_PAUSE`].
+const MAX_GPU_PAUSE: Duration = Duration::from_secs(300);
 
 /// The highest VT that Linux has, `MAX_NR_CONSOLES`.
 const MAX_VT: u32 = 63;
@@ -113,6 +118,32 @@ struct Device {
     /// udev reports device removal by device id, not by path, so the id is what
     /// wdm has to match against.
     device_id: libc::dev_t,
+    /// What the seat handed out, to be handed back. Last, because fields are dropped
+    /// in order and all of the above use a duplicate of it.
+    seat_fd: OwnedFd,
+}
+
+/// A [`Device`] that has not got its descriptor yet.
+struct BroughtUp {
+    node: DrmNode,
+    output_manager: OutputManager,
+    renderer: GlesRenderer,
+    drm_token: RegistrationToken,
+}
+
+impl BroughtUp {
+    fn into_device(self, seat_fd: OwnedFd) -> Device {
+        Device {
+            output_manager: self.output_manager,
+            renderer: self.renderer,
+            outputs: HashMap::new(),
+            error_reason: String::new(),
+            error_screens: HashMap::new(),
+            drm_token: self.drm_token,
+            device_id: self.node.dev_id(),
+            seat_fd,
+        }
+    }
 }
 
 /// A CRTC driving one connector, and the Wayland output that represents it.
@@ -144,18 +175,25 @@ struct Udev {
     /// and input are both suspended, because touching DRM without master fails
     /// and delivering input to a greeter nobody can see is pointless.
     active: bool,
-    /// The display has to be released and taken anew, after this long: the seat is
-    /// gone, and all that was opened on it is of no use any more, or the GPU cannot
-    /// be used yet.
-    start_over: Option<Duration>,
+    /// The display has to be released and taken anew.
+    start_over: Option<StartOver>,
+}
+
+/// Why the display has to be taken anew.
+#[derive(Debug, Clone, Copy)]
+enum StartOver {
+    /// The seat is gone, and all that was opened on it is of no use any more.
+    SeatLost,
+    /// The GPU cannot be used yet.
+    GpuBusy,
 }
 
 /// Why [`pump`] ended.
 enum Pumped {
     /// This user's session has been validated and is to have the display.
     HandOff(String),
-    /// The display has to be taken anew, after this long.
-    StartOver(Duration),
+    /// The display has to be taken anew.
+    StartOver(StartOver),
     /// Something asked wdm to stop.
     Stopped,
 }
@@ -172,6 +210,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut data = LoopData { state, display };
 
     let vt = data.state.config.vt;
+    let mut gpu_pause = GPU_PAUSE;
 
     loop {
         let mut udev = match Udev::new(&loop_handle, &mut data, vt) {
@@ -189,15 +228,16 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         };
 
         let pumped = match udev.start_over {
-            Some(after) => Pumped::StartOver(after),
+            Some(why) => Pumped::StartOver(why),
             None => {
+                gpu_pause = GPU_PAUSE;
                 super::setup::start(&mut data, &loop_handle, &socket_name);
                 pump(&mut event_loop, &mut data, &mut udev, &loop_handle)?
             }
         };
         let handoff = match pumped {
             Pumped::HandOff(username) => Ok(username),
-            Pumped::StartOver(after) => Err(after),
+            Pumped::StartOver(why) => Err(why),
             Pumped::Stopped => {
                 // The loop ended without a launch: a signal asked wdm to stop. The
                 // greeter is killed by Greeter's Drop as `data` goes out of scope.
@@ -221,7 +261,15 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             // A greeter that had nothing to draw on for a while is started anew,
             // as after a session: the outputs it knew are gone. What was typed
             // into it goes with it, and the rate limit does not (Login::reset).
-            Err(after) => {
+            Err(why) => {
+                let after = match why {
+                    StartOver::SeatLost => SEAT_POLL,
+                    StartOver::GpuBusy => {
+                        let after = gpu_pause;
+                        gpu_pause = (gpu_pause * 2).min(MAX_GPU_PAUSE);
+                        after
+                    }
+                };
                 if !wait_for_seat(&mut event_loop, &mut data, &loop_handle, vt, after) {
                     log::info!("shutting down");
                     return Ok(());
@@ -402,8 +450,8 @@ fn pump(
         }
 
         // After the handoff, which gives the seat up anyway.
-        if let Some(after) = udev.start_over {
-            return Ok(Pumped::StartOver(after));
+        if let Some(why) = udev.start_over {
+            return Ok(Pumped::StartOver(why));
         }
 
         let drew = udev.active && udev.render(data);
@@ -664,7 +712,7 @@ impl Udev {
                     // what has been registered.
                     Err(e) if !udev.session.is_connected() => {
                         log::warn!("the seat went away while opening {}: {e}", path.display());
-                        udev.start_over = Some(SEAT_POLL);
+                        udev.start_over = Some(StartOver::SeatLost);
                         break;
                     }
                     Err(e) if Instant::now() < deadline => {
@@ -677,7 +725,7 @@ impl Udev {
                     // refuses. Exiting would be the last of it after five times.
                     Err(e) => {
                         log::error!("opening {}: {e}", path.display());
-                        udev.start_over = Some(GPU_PAUSE);
+                        udev.start_over = Some(StartOver::GpuBusy);
                         break;
                     }
                 },
@@ -718,11 +766,42 @@ impl Udev {
         loop_handle: &LoopHandle<'static, LoopData>,
         data: &mut LoopData,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let fd = self.session.open(
+        let seat_fd = self.session.open(
             path,
             OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
         )?;
-        let device_fd = DrmDeviceFd::new(DeviceFd::from(fd));
+        match Self::bring_up(&seat_fd, loop_handle, data) {
+            Ok(up) => {
+                log::info!("opened {} as {}", path.display(), up.node);
+                self.device = Some(up.into_device(seat_fd));
+                self.scan_connectors(data);
+                Ok(())
+            }
+            Err(e) => {
+                self.hand_back(seat_fd);
+                Err(e)
+            }
+        }
+    }
+
+    /// Tell the seat that a device is not used any more, once nothing else holds it.
+    ///
+    /// Closing the descriptor is not enough: to the seat the device is still open, and
+    /// seatd before 0.9.3 and logind then refuse to open it again. Closing the seat
+    /// itself, as [`Udev::release`] has it done, hands back everything.
+    fn hand_back(&mut self, seat_fd: OwnedFd) {
+        if let Err(e) = self.session.close(seat_fd) {
+            log::debug!("{e}");
+        }
+    }
+
+    /// Everything that is needed to draw on the device that `seat_fd` is.
+    fn bring_up(
+        seat_fd: &OwnedFd,
+        loop_handle: &LoopHandle<'static, LoopData>,
+        data: &mut LoopData,
+    ) -> Result<BroughtUp, Box<dyn std::error::Error>> {
+        let device_fd = DrmDeviceFd::new(DeviceFd::from(seat_fd.try_clone()?));
         let node = DrmNode::from_file(&device_fd)?;
 
         // Atomic modesetting: the greeter is one fullscreen surface, so there is
@@ -772,20 +851,12 @@ impl Udev {
                 DrmEvent::Error(e) => log::error!("drm: {e}"),
             })?;
 
-        self.device = Some(Device {
+        Ok(BroughtUp {
+            node,
             output_manager,
             renderer,
-            outputs: HashMap::new(),
-            error_reason: String::new(),
-            error_screens: HashMap::new(),
             drm_token,
-            device_id: node.dev_id(),
-        });
-
-        log::info!("opened {} as {node}", path.display());
-        self.scan_connectors(data);
-
-        Ok(())
+        })
     }
 
     /// Bring up an output for every connected connector.
@@ -1027,7 +1098,7 @@ impl Udev {
 
                 Request::SeatLost => {
                     self.active = false;
-                    self.start_over = Some(SEAT_POLL);
+                    self.start_over = Some(StartOver::SeatLost);
                 }
 
                 Request::RescanConnectors => rescan = true,
@@ -1051,11 +1122,19 @@ impl Udev {
                         // greeter and the session list are still valid, so wdm
                         // keeps running rather than exiting.
                         log::error!("the gpu wdm was using was removed");
-                        if let Some(device) = self.device.take() {
+                        if let Some(mut device) = self.device.take() {
                             loop_handle.remove(device.drm_token);
-                            for head in device.outputs.into_values() {
+                            for (_, head) in device.outputs.drain() {
                                 data.state.display.remove_global::<Wdm>(head.global);
                             }
+                            let Device {
+                                output_manager,
+                                renderer,
+                                seat_fd,
+                                ..
+                            } = device;
+                            drop((output_manager, renderer));
+                            self.hand_back(seat_fd);
                         }
                         data.state.set_outputs(Vec::new());
                     }
