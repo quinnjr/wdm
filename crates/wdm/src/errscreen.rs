@@ -35,9 +35,12 @@ const FONT_CANDIDATES: &[&str] = &[
 /// Where distributions install fonts, each package in a directory of its own.
 const FONT_ROOT: &str = "/usr/share/fonts";
 
-/// Font files that [`any_font`] reads at most. They can be tens of megabytes each, and
-/// this runs in the event loop.
-const MAX_FONTS_READ: usize = 8;
+/// Font files that [`any_font`] tries at most, since this runs in the event loop.
+const MAX_FONTS_TRIED: usize = 8;
+
+/// The largest font file that is read. `fontdue` loads every glyph at once: a font for
+/// all of Chinese takes it a second and hundreds of megabytes.
+const MAX_FONT_SIZE: u64 = 4 << 20;
 
 /// Background: a dark red, unambiguously "something is wrong" without being a
 /// pure black screen that reads as a dead machine.
@@ -60,15 +63,8 @@ fn font() -> Option<&'static Font> {
 
     FONT.get_or_init(|| {
         for path in FONT_CANDIDATES {
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            match Font::from_bytes(bytes, FontSettings::default()) {
-                Ok(font) => {
-                    log::debug!("error screen using font {path}");
-                    return Some(font);
-                }
-                Err(e) => log::debug!("{path} is not a usable font: {e}"),
+            if let Some(font) = load(Path::new(path)) {
+                return Some(font);
             }
         }
         if let Some(font) = any_font(Path::new(FONT_ROOT)) {
@@ -80,6 +76,32 @@ fn font() -> Option<&'static Font> {
         None
     })
     .as_ref()
+}
+
+/// Whether `path` is an ordinary file of a size that [`load`] reads.
+fn is_loadable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|it| it.is_file() && it.len() <= MAX_FONT_SIZE)
+}
+
+/// The font in the file `path`, if it is a usable one with letters.
+fn load(path: &Path) -> Option<Font> {
+    if !is_loadable(path) {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    // `fontdue` panics on some damaged files, and this is no place to die for one.
+    let font = std::panic::catch_unwind(|| Font::from_bytes(bytes, FontSettings::default()));
+    let Ok(Ok(font)) = font else {
+        log::debug!("{} is not a usable font", path.display());
+        return None;
+    };
+    let has_letters = "switch to tty1"
+        .chars()
+        .all(|c| font.lookup_glyph_index(c) != 0);
+    has_letters.then(|| {
+        log::debug!("error screen using font {}", path.display());
+        font
+    })
 }
 
 /// A font below `root` that has letters, plain faces first.
@@ -109,17 +131,11 @@ fn any_font(root: &Path) -> Option<Font> {
         .any(|it| name.contains(it));
         (is_special, !name.contains("Regular"), path.clone())
     });
-    found.into_iter().take(MAX_FONTS_READ).find_map(|path| {
-        let bytes = std::fs::read(&path).ok()?;
-        let font = Font::from_bytes(bytes, FontSettings::default()).ok()?;
-        let has_letters = "switch to tty1"
-            .chars()
-            .all(|c| font.lookup_glyph_index(c) != 0);
-        has_letters.then(|| {
-            log::debug!("error screen using font {}", path.display());
-            font
-        })
-    })
+    found
+        .iter()
+        .filter(|path| is_loadable(path))
+        .take(MAX_FONTS_TRIED)
+        .find_map(|path| load(path))
 }
 
 /// Render the message centred on a `width` by `height` image.
@@ -247,6 +263,12 @@ mod tests {
         std::os::unix::fs::symlink(root.path(), directory.join("circle")).unwrap();
         std::fs::write(directory.join("A-Regular.ttf"), "no font").unwrap();
         assert!(any_font(root.path()).is_none());
+
+        // Too large to be read, however much of a font it is.
+        let large = std::fs::File::create(directory.join("Large.ttf")).unwrap();
+        large.set_len(MAX_FONT_SIZE + 1).unwrap();
+        assert!(!is_loadable(&directory.join("Large.ttf")));
+        assert!(!is_loadable(&directory));
 
         let Some(path) = FONT_CANDIDATES.iter().find(|it| Path::new(it).exists()) else {
             return; // None to try it with on this machine.
