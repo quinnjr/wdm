@@ -20,6 +20,9 @@ license = "MIT"
 # resolving wdm-protocol independently is the mismatch `since` gating exists to
 # survive, not one to invite.
 publish = false
+# What the dependencies of wdm and wdm-greeter need. The toolkit greeters state their
+# own, which is that of gtk4.
+rust-version = "1.88"
 
 [workspace.dependencies]
 wdm-protocol = { path = "crates/wdm-protocol", version = "0.10.3" }

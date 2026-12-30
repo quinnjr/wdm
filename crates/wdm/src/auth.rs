@@ -120,9 +120,11 @@ pub(crate) fn reserve_prompt_ids() -> Option<u32> {
 /// Split out only so a test can reach the exhaustion boundary: [`NEXT_PROMPT_ID`]
 /// is process-global and every other test in this binary draws from it, so a test
 /// that wound it to `u32::MAX` would take them with it.
+// `try_update`, its new name, needs Rust 1.95, and Ubuntu 26.04 LTS has 1.93.
+#[allow(deprecated)]
 fn reserve_block(counter: &AtomicU32) -> Option<u32> {
     counter
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
             next.checked_add(PROMPT_ID_BLOCK)
         })
         .ok()
