@@ -5,6 +5,11 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ## [Unreleased]
 
+### Fixed
+
+- The Plasma greeter gave up where `qqc2-desktop-style` is not installed: Qt does not
+  load a theme with a style that is missing. Such a system gets the Basic style.
+
 ## [0.10.3] — 2026-12-29
 
 The login screen comes back by itself when seatd is restarted, when the seat or
