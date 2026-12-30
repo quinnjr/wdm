@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 calloop = { version = "0.14.4", features = ["signals"] }
 env_logger = "0.11.11"
-fontdue = "0.9.4"
+fontdue.workspace = true
 freedesktop-desktop-entry = "0.8.1"
 libc = "0.2.189"
 libseat = { version = "0.2.4", default-features = false }
@@ -28,6 +29,7 @@ toml.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "env-filter", "smallvec", "std"] }
 uzers = "0.12.2"
+wdm-font.workspace = true
 wdm-protocol = { workspace = true, features = ["server"] }
 zeroize = "1.9.0"
 

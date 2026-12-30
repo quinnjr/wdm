@@ -152,13 +152,17 @@ impl Image {
         }
         let pixels: Vec<u32> = match info.color_type {
             png::ColorType::Rgb => buf
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|p| {
                     0xff00_0000 | u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])
                 })
                 .collect(),
             png::ColorType::Rgba => buf
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| {
                     let a = u32::from(p[3]);
                     let ch = |v: u8| u32::from(v) * a / 255;
@@ -173,7 +177,9 @@ impl Image {
                 })
                 .collect(),
             png::ColorType::GrayscaleAlpha => buf
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| {
                     let g = u32::from(p[0]) * u32::from(p[1]) / 255;
                     0xff00_0000 | g << 16 | g << 8 | g
@@ -623,7 +629,7 @@ mod tests {
     /// happened to contain through it.
     fn assert_opaque(canvas: &Canvas) {
         assert!(
-            canvas.data.chunks_exact(4).all(|p| p[3] == 0xff),
+            canvas.data.as_chunks::<4>().0.iter().all(|p| p[3] == 0xff),
             "found a transparent pixel"
         );
     }

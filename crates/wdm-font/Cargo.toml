@@ -1,0 +1,17 @@
+[package]
+name = "wdm-font"
+description = "Finds a font for wdm's own text and its reference greeter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fontdue.workspace = true
+log.workspace = true
+# What fontdue reads fonts with, at the version that it has.
+ttf-parser = "0.25.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

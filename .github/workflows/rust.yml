@@ -106,6 +106,28 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  # The `rust-version` that Cargo.toml states, which the job above cannot see break.
+  # Distributions build wdm with the Rust that they have. The toolkit greeters need a
+  # newer one for gtk4, so they are not here.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.88
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libinput-dev libseat-dev libudev-dev libgbm-dev libdrm-dev \
+            libxkbcommon-dev libpam0g-dev libwayland-dev
+
+      - name: Check
+        run: cargo +1.88 check -p wdm -p wdm-greeter --locked
+
   # The React theme is the one theme whose rules are executed rather than
   # pattern-matched, and the Rust suite cannot run them: they are Vitest, and
   # `cargo test` has no node. Without this job the assertions in

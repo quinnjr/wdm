@@ -52,6 +52,6 @@ Anything that can speak Wayland can be a greeter. See
 ## Status
 
 wdm is young. The compositor, protocol, PAM conversation, session launch and
-all three greeters are implemented and tested, but **the DRM path has not yet run on
+all three greeters are implemented and tested, but **the DRM path has run on little
 real hardware** — development uses a nested backend that cannot exercise DRM,
 the seat, or the handoff. Treat it accordingly.

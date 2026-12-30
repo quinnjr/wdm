@@ -1852,6 +1852,8 @@ mod tests {
     struct Harness {
         display: smithay::reexports::wayland_server::Display<Wdm>,
         state: Wdm,
+        /// The display's side of the client that connected last.
+        client: Option<smithay::reexports::wayland_server::Client>,
         /// The event loop the `Login` took its handle from. Never dispatched;
         /// held only so the handle stays usable.
         _event_loop: smithay::reexports::calloop::EventLoop<'static, LoopData>,
@@ -1895,6 +1897,7 @@ mod tests {
             Self {
                 display,
                 state,
+                client: None,
                 _event_loop: event_loop,
                 _auth_rx: auth_rx,
             }
@@ -1903,16 +1906,40 @@ mod tests {
         /// Attach a client to the display and hand back its end of the socket.
         fn connect(&mut self) -> wire::Client {
             let (theirs, ours) = std::os::unix::net::UnixStream::pair().unwrap();
-            self.display
+            let client = self
+                .display
                 .handle()
                 .insert_client(ours, std::sync::Arc::new(NoClientData))
                 .unwrap();
+            self.client = Some(client);
             wire::Client::new(theirs)
         }
 
         fn dispatch(&mut self) {
             self.display.dispatch_clients(&mut self.state).unwrap();
             self.display.flush_clients().unwrap();
+        }
+
+        /// Close the client's socket and dispatch until the display has let go of it.
+        ///
+        /// Not one dispatch: a child that another test forks at this moment has a copy
+        /// of the socket until it execs, and there is no hangup before that.
+        fn hang_up(&mut self, client: wire::Client) {
+            let handle = self.display.handle();
+            let ours = self.client.take().expect("somebody connected");
+            drop(client);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                self.dispatch();
+                if ours.get_credentials(&handle).is_err() {
+                    return;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the display never noticed the hangup"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
         }
 
         /// Connect, bind `wdm_greeter_v1` at `version`, and collect the reply.
@@ -2308,8 +2335,7 @@ mod tests {
             }
             h.state.login.phase = phase;
 
-            drop(greeter);
-            h.dispatch();
+            h.hang_up(greeter);
 
             assert!(h.state.login.bound.is_empty());
             assert_eq!(h.state.login.phase != Phase::Idle, is_left, "{phase:?}");
