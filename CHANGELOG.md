@@ -5,6 +5,12 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ## [Unreleased]
 
+### Fixed
+
+- The reference greeter showed its form without any text where none of a few font
+  files was installed. Any font that has letters is used then, as on the screen that
+  says why there is no greeter.
+
 ## [0.10.3] — 2026-12-29
 
 The login screen comes back by itself when seatd is restarted, when the seat or

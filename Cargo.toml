@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/wdm-protocol",
+    "crates/wdm-font",
     "crates/wdm",
     "crates/wdm-greeter",
     "crates/wdm-greeter-client",
@@ -22,6 +23,7 @@ publish = false
 
 [workspace.dependencies]
 wdm-protocol = { path = "crates/wdm-protocol", version = "0.10.3" }
+wdm-font = { path = "crates/wdm-font", version = "0.10.3" }
 wdm-greeter-client = { path = "crates/wdm-greeter-client", version = "0.10.3" }
 
 wayland-server = "0.31"
@@ -31,6 +33,7 @@ wayland-protocols = "0.32"
 wayland-protocols-wlr = "0.3"
 
 thiserror = "2"
+fontdue = "0.9.5"
 log = "0.4"
 
 # Every greeter reads its own /etc/wdm/<name>.toml; wdm reads wdm.toml. One

@@ -77,6 +77,8 @@ wdm calls `env_clear()` when spawning, so the variable cannot be inherited.
   `window.wdm` API. Holds no policy — retrying, session preselection and what a
   failure looks like are the theme's, which is why the default theme is part of
   the contract and not a demo.
+- **`wdm-font`** — finds a font without fontconfig, for wdm's error screen and for
+  `wdm-greeter`.
 - **`wdm-greeter-client`** — the protocol client both toolkit greeters share:
   the connection, the queue, and the `Model` events write into.
 
@@ -239,8 +241,8 @@ but are load-bearing:
   that handler re-enters and borrows the model. Never hold a `RefCell` borrow
   across a widget call — read what you need, drop the borrow, then touch widgets.
 - **`--backend winit` cannot exercise** DRM, the seat, the handoff, VT switching,
-  or anything scale-dependent. Those paths have no test coverage and have never
-  run on hardware.
+  or anything scale-dependent. Those paths have no test coverage and have run
+  on little real hardware.
 
 ## Conventions specific to this repo
 
