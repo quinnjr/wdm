@@ -52,7 +52,7 @@ impl Canvas {
             return;
         }
 
-        for pixel in self.data.chunks_exact_mut(4) {
+        for pixel in self.data.as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&color.to_ne_bytes());
         }
     }
@@ -318,8 +318,8 @@ mod tests {
     fn fill_sets_every_pixel() {
         let mut canvas = Canvas::new(4, 4);
         canvas.fill(0xff102030);
-        for pixel in canvas.data.chunks_exact(4) {
-            assert_eq!(u32::from_ne_bytes(pixel.try_into().unwrap()), 0xff102030);
+        for pixel in canvas.data.as_chunks::<4>().0 {
+            assert_eq!(u32::from_ne_bytes(*pixel), 0xff102030);
         }
     }
 
@@ -363,7 +363,7 @@ mod tests {
         draw(&mut canvas, 4.0, 4.0, 24.0, 0xffffffff, "wdm");
         // Something must have been drawn, and it must be opaque or it would be
         // invisible over an undefined background.
-        assert!(canvas.data.chunks_exact(4).any(|p| p[3] == 0xff));
+        assert!(canvas.data.as_chunks::<4>().0.iter().any(|p| p[3] == 0xff));
     }
 
     #[test]
@@ -461,7 +461,7 @@ mod tests {
             }
         }
         assert!(
-            canvas.data.chunks_exact(4).any(|p| p[3] == 0xff),
+            canvas.data.as_chunks::<4>().0.iter().any(|p| p[3] == 0xff),
             "nothing was drawn, so the clip proves nothing"
         );
     }

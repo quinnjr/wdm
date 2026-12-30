@@ -29,7 +29,6 @@ wdm-greeter-client = { path = "crates/wdm-greeter-client", version = "0.10.3" }
 wayland-server = "0.31"
 wayland-client = "0.31"
 wayland-scanner = "0.31"
-wayland-protocols = "0.32"
 wayland-protocols-wlr = "0.3"
 
 thiserror = "2"

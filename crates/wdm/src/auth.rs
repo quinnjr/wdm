@@ -122,7 +122,7 @@ pub(crate) fn reserve_prompt_ids() -> Option<u32> {
 /// that wound it to `u32::MAX` would take them with it.
 fn reserve_block(counter: &AtomicU32) -> Option<u32> {
     counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
             next.checked_add(PROMPT_ID_BLOCK)
         })
         .ok()
