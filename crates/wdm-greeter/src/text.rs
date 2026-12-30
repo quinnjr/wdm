@@ -9,21 +9,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
-use std::sync::OnceLock;
 
+use fontdue::Font;
 use fontdue::layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle};
-use fontdue::{Font, FontSettings};
-
-/// Fonts to try, in order. A minimal system may have only one of these.
-const CANDIDATES: &[&str] = &[
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-];
+use wdm_font::font;
 
 /// An ARGB8888 canvas in native byte order, which is what `wl_shm`'s
 /// `Argb8888` format expects on a little-endian machine.
@@ -61,7 +52,7 @@ impl Canvas {
             return;
         }
 
-        for pixel in self.data.chunks_exact_mut(4) {
+        for pixel in self.data.as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&color.to_ne_bytes());
         }
     }
@@ -127,28 +118,17 @@ fn rasterize(font: &Font, key: fontdue::layout::GlyphRasterConfig) -> CachedGlyp
     GLYPHS.with(|cache| {
         let mut cache = cache.borrow_mut();
         let (metrics, coverage) = cache.entry(key).or_insert_with(|| {
-            let (metrics, coverage) = font.rasterize_config(key);
+            // A damaged font may only show itself here, where `fontdue` panics. The
+            // form without a letter is better than none.
+            let (metrics, coverage) = catch_unwind(AssertUnwindSafe(|| font.rasterize_config(key)))
+                .unwrap_or_else(|_| {
+                    log::warn!("the font failed, a letter will be missing");
+                    Default::default()
+                });
             (metrics, Rc::from(coverage))
         });
         (*metrics, Rc::clone(coverage))
     })
-}
-
-fn font() -> Option<&'static Font> {
-    static FONT: OnceLock<Option<Font>> = OnceLock::new();
-
-    FONT.get_or_init(|| {
-        for path in CANDIDATES {
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            if let Ok(font) = Font::from_bytes(bytes, FontSettings::default()) {
-                return Some(font);
-            }
-        }
-        None
-    })
-    .as_ref()
 }
 
 /// Whether any font was found.
@@ -174,7 +154,7 @@ pub struct Clip {
 /// measure a string and draw it. Shaping it once here means such a caller pays
 /// a single layout pass instead of one per operation.
 pub struct Shaped {
-    /// `None` when no font could be loaded; every operation is then a no-op.
+    /// `None` when no font could be loaded, or it failed; every operation is then a no-op.
     layout: Option<Layout>,
 }
 
@@ -184,11 +164,18 @@ impl Shaped {
             return Self { layout: None };
         };
 
-        let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
-        layout.reset(&LayoutSettings::default());
-        layout.append(&[font], &TextStyle::new(text, size, 0));
+        // As in `rasterize`.
+        let layout = catch_unwind(|| {
+            let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
+            layout.reset(&LayoutSettings::default());
+            layout.append(&[font], &TextStyle::new(text, size, 0));
+            layout
+        });
+        if layout.is_err() {
+            log::warn!("the font failed, some text will be missing");
+        }
         Self {
-            layout: Some(layout),
+            layout: layout.ok(),
         }
     }
 
@@ -331,8 +318,8 @@ mod tests {
     fn fill_sets_every_pixel() {
         let mut canvas = Canvas::new(4, 4);
         canvas.fill(0xff102030);
-        for pixel in canvas.data.chunks_exact(4) {
-            assert_eq!(u32::from_ne_bytes(pixel.try_into().unwrap()), 0xff102030);
+        for pixel in canvas.data.as_chunks::<4>().0 {
+            assert_eq!(u32::from_ne_bytes(*pixel), 0xff102030);
         }
     }
 
@@ -376,7 +363,7 @@ mod tests {
         draw(&mut canvas, 4.0, 4.0, 24.0, 0xffffffff, "wdm");
         // Something must have been drawn, and it must be opaque or it would be
         // invisible over an undefined background.
-        assert!(canvas.data.chunks_exact(4).any(|p| p[3] == 0xff));
+        assert!(canvas.data.as_chunks::<4>().0.iter().any(|p| p[3] == 0xff));
     }
 
     #[test]
@@ -474,7 +461,7 @@ mod tests {
             }
         }
         assert!(
-            canvas.data.chunks_exact(4).any(|p| p[3] == 0xff),
+            canvas.data.as_chunks::<4>().0.iter().any(|p| p[3] == 0xff),
             "nothing was drawn, so the clip proves nothing"
         );
     }

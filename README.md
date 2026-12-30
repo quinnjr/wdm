@@ -126,6 +126,7 @@ switching. Those paths have no test coverage.
 - **`wdm`** — the display manager.
 - **`wdm-greeter`**, **`wdm-gtk-greeter`**, **`wdm-webkit-greeter`** — the three
   greeters above.
+- **`wdm-font`** — finds a font for `wdm` and `wdm-greeter`.
 - **`wdm-greeter-client`** — the protocol client both toolkit greeters share.
 
 Built on [smithay](https://github.com/Smithay/smithay) 0.7.
@@ -133,7 +134,7 @@ Built on [smithay](https://github.com/Smithay/smithay) 0.7.
 ## Status
 
 wdm is young. The compositor, protocol, PAM conversation, session launch and all
-three greeters are implemented and tested, but **the DRM path has not yet run on
+three greeters are implemented and tested, but **the DRM path has run on little
 real hardware** — development uses a nested backend that cannot exercise DRM,
 the seat, or the handoff. Treat it accordingly.
 

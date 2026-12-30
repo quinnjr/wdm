@@ -4,10 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 env_logger = "0.11.11"
-fontdue = "0.9.4"
+fontdue.workspace = true
 log.workspace = true
 # The "no toolkit" claim survives these: serde/toml because a hand-rolled
 # parser for /etc/wdm/greeter.toml would be the bug-prone kind of minimalism,
@@ -18,6 +19,7 @@ serde.workspace = true
 toml.workspace = true
 wayland-client.workspace = true
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
+wdm-font.workspace = true
 wdm-protocol = { workspace = true, features = ["client"] }
 xkbcommon = "0.9.0"
 
