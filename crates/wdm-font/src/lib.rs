@@ -33,8 +33,9 @@ const FONT_CANDIDATES: &[&str] = &[
 const FONT_ROOT: &str = "/usr/share/fonts";
 
 /// Font files that [`any_font`] tries at most, since this runs in wdm's event loop and
-/// before the first frame of the greeter.
-const MAX_FONTS_TRIED: usize = 8;
+/// before the first frame of the greeter. Families for all scripts come as dozens of
+/// files, most of them without Latin letters.
+const MAX_FONTS_TRIED: usize = 64;
 
 /// The largest font file that is read. `fontdue` loads every glyph at once: a font for
 /// all of Chinese takes it a second and hundreds of megabytes.
@@ -67,17 +68,26 @@ fn load(path: &Path) -> Option<Font> {
     }
     let bytes = std::fs::read(path).ok()?;
     // `fontdue` panics on some damaged files, and this is no place to die for one.
-    let font = catch_unwind(|| Font::from_bytes(bytes, FontSettings::default()));
-    let Ok(Ok(font)) = font else {
-        log::debug!("{} is not a usable font", path.display());
+    let font = catch_unwind(|| {
+        // Asked first, as `fontdue` takes a hundred times as long.
+        if !has_letters(&bytes) {
+            return None;
+        }
+        Font::from_bytes(bytes, FontSettings::default()).ok()
+    });
+    let Ok(Some(font)) = font else {
+        log::debug!("{} is not a usable font with letters", path.display());
         return None;
     };
-    let has_letters = ('a'..='z')
-        .chain('A'..='Z')
-        .all(|c| font.lookup_glyph_index(c) != 0);
-    has_letters.then(|| {
-        log::debug!("using font {}", path.display());
-        font
+    log::debug!("using font {}", path.display());
+    Some(font)
+}
+
+fn has_letters(font: &[u8]) -> bool {
+    ttf_parser::Face::parse(font, 0).is_ok_and(|face| {
+        ('a'..='z')
+            .chain('A'..='Z')
+            .all(|c| face.glyph_index(c).is_some_and(|glyph| glyph.0 != 0))
     })
 }
 

@@ -3000,6 +3000,7 @@ dependencies = [
  "fontdue",
  "log",
  "tempfile",
+ "ttf-parser",
 ]
 
 [[package]]
