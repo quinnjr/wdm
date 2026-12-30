@@ -39,11 +39,16 @@
 #include <wayland-client.h>
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QMetaMethod>
 #include <QMetaObject>
+#include <QQmlComponent>
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
+#include <QUrl>
 #include <QVariantMap>
 
 #include <catch2/catch_test_macros.hpp>
@@ -52,6 +57,7 @@
 #include "link.h"
 #include "logging.h"
 #include "models.h"
+#include "style.h"
 #include "wdm-greeter-v1-client-protocol.h"
 #include "wdm.h"
 
@@ -1398,4 +1404,43 @@ TEST_CASE("authenticate is offered to QML in one arity only", "[wdm]") {
         }
     }
     CHECK(arities == 1);
+}
+
+TEST_CASE("the style for the controls is Plasma's only where it is installed", "[style]") {
+    application();
+    const QTemporaryDir modules;
+    QQmlEngine engine;
+    // Only what this test installs, whatever this machine has.
+    engine.setImportPathList({modules.path()});
+
+    qunsetenv("QT_QUICK_CONTROLS_STYLE");
+    wdm::chooseControlsStyle(engine);
+    CHECK(qgetenv("QT_QUICK_CONTROLS_STYLE") == "Basic");
+
+    // It is there now, and yet a style that is set stays.
+    REQUIRE(QDir(modules.path()).mkpath(QStringLiteral("org/kde/desktop")));
+    QFile qmldir(modules.filePath(QStringLiteral("org/kde/desktop/qmldir")));
+    REQUIRE(qmldir.open(QIODevice::WriteOnly));
+    qmldir.close();
+    qputenv("QT_QUICK_CONTROLS_STYLE", "Fusion");
+    wdm::chooseControlsStyle(engine);
+    CHECK(qgetenv("QT_QUICK_CONTROLS_STYLE") == "Fusion");
+
+    qunsetenv("QT_QUICK_CONTROLS_STYLE");
+    wdm::chooseControlsStyle(engine);
+    CHECK(qgetenv("QT_QUICK_CONTROLS_STYLE") == wdm::kPlasmaStyle);
+}
+
+// The only case that may resolve QtQuick.Controls: Qt reads the style once per process.
+// Loaded but not created, which needs no display.
+TEST_CASE("the default theme loads with the style that is chosen", "[style]") {
+    application();
+    QQmlEngine engine;
+    qunsetenv("QT_QUICK_CONTROLS_STYLE");
+    wdm::chooseControlsStyle(engine);
+
+    const QQmlComponent theme(
+        &engine, QUrl::fromLocalFile(QStringLiteral(WDM_DEFAULT_THEME_QML_PATH)));
+    INFO(theme.errorString().toStdString());
+    CHECK(theme.status() == QQmlComponent::Ready);
 }

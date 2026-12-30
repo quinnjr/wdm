@@ -50,6 +50,7 @@
 #include "link.h"
 #include "logging.h"
 #include "settings.h"
+#include "style.h"
 #include "theme.h"
 #include "wdm.h"
 
@@ -217,18 +218,6 @@ int main(int argc, char **argv) {
         return wdm::kGaveUpExit;
     }
 
-    // Before QGuiApplication, because QQuickStyle reads this when the first
-    // QtQuick.Controls import is resolved and the environment is the way to set
-    // it without linking Qt6::QuickControls2 for one call. Only when unset, so
-    // that an administrator can override it; a style that is not installed
-    // falls back to Basic with a warning rather than failing, which is the one
-    // place in this greeter where a fallback is right — a login screen that
-    // looks wrong is still a login screen, and org.kde.desktop is a
-    // recommendation rather than part of the contract.
-    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
-        qputenv("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop");
-    }
-
     // Qt's own arguments are not accepted, deliberately, and neither is
     // anything else: this process is spawned by wdm from a `greeter.command`
     // line in a configuration file, and an argument that is quietly ignored
@@ -297,6 +286,11 @@ int main(int argc, char **argv) {
                             .toString());
     view.rootContext()->setContextProperty(QStringLiteral("wdmConfig"), config);
     bridge.setQmlEngine(view.engine());
+
+    // A style that is not installed is the one thing in this greeter that is replaced
+    // by another rather than refused: a login screen that looks wrong is still a login
+    // screen, and org.kde.desktop is a recommendation rather than part of the contract.
+    wdm::chooseControlsStyle(*view.engine());
 
     view.setSource(QUrl::fromLocalFile(QString::fromStdString(theme.theme->mainQml.string())));
     if (view.status() != QQuickView::Ready || view.rootObject() == nullptr) {

@@ -7,6 +7,8 @@ Notable changes to wdm. Format follows [Keep a Changelog]; versions follow
 
 ### Fixed
 
+- The Plasma greeter gave up where `qqc2-desktop-style` is not installed: Qt does not
+  load a theme with a style that is missing. Such a system gets the Basic style.
 - The reference greeter showed its form without any text where none of a few font
   files was installed. Any font that has letters is used then, as on the screen that
   says why there is no greeter.

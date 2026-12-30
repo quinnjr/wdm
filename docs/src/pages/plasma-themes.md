@@ -414,9 +414,11 @@ runtime reaches wdm's give-up screen rather than reloading forever.
 
 The greeter sets `QT_QUICK_CONTROLS_STYLE=org.kde.desktop` when it is not
 already set, so `QtQuick.Controls` looks like Plasma rather than like the Basic
-style. Install `qqc2-desktop-style` for that to resolve; without it Qt falls back
-to Basic with a warning, which is the one place in this greeter where a fallback
-is right — a login screen that looks wrong is still a login screen.
+style. That needs `qqc2-desktop-style`; where it is not installed the greeter sets
+`Basic` instead, which is the one place in this greeter where a fallback is right —
+a login screen that looks wrong is still a login screen. A style that you set
+yourself is used as it is, and one that is not installed is a theme that will not
+load.
 
 A theme is free to import anything installed on the machine, including Kirigami.
 The shipped theme deliberately imports only `QtQuick`, `QtQuick.Controls` and
